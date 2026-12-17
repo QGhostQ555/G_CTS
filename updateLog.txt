@@ -1,3 +1,8 @@
+v6.1.45-Ghost
+- 移除「按应用自动切档」功能（vtools/app_mode.sh、WebUI 开关/状态/接口、service/restart/uninstall 接入、安装文本默认状态、文档与功耗表）；按应用切档交由 Scene 等外部工具通过 /data/powercfg.sh 接管。
+- module.prop 描述更新为：四档 CPU 调度（省电/均衡/性能/极速）：按 SoC 拓扑与真机 OPP 校准，支持息屏自动省电、接管前快照还原、温度/电量/帧率守护与数据采样；保留厂商温控，按应用切档由 Scene 接管。
+- update.json / module.prop 更新至 v6.1.45-Ghost（versionCode 20261086）。
+
 v6.1.44-Ghost
 - 只保留 KSU/Magisk 管理器更新：确认管理器读取 module.prop 的 updateJson 并按 versionCode 比较，在模块卡片「卸载」左侧显示「更新」按钮；updateJson 改用 jsDelivr 地址（cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json）避免 raw 超时；每次发布后 purge jsDelivr 缓存。
 - 移除 WebUI 内部更新功能：删除设置页「更新」卡片、检查更新/打开下载页/复制链接、启动自动检查、api.checkUpdate/openUrl、parseUpdate/doCheckUpdate、demo 对应接口及 vtools/update_check.sh。

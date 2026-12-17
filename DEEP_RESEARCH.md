@@ -335,3 +335,15 @@
 | updateJson 地址 | 由 `raw.githubusercontent.com` 改为 jsDelivr `https://cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json`，避免部分网络下 raw 超时导致不显示更新按钮；文档注明可改回 raw |
 | 移除 WebUI 内部更新 | 删除设置页「更新」卡片、检查更新/打开下载页/复制链接按钮、启动自动检查、`api.checkUpdate/openUrl`、`parseUpdate/doCheckUpdate`、demo 对应接口，删除 `vtools/update_check.sh` |
 | 文档 | README 重写「模块更新检测（KernelSU / Magisk）」章节（原理、字段、jsDelivr 原因、排查步骤、更新安装）；功能总览/文件表/设置页描述同步；Release 正文说明更新按钮位置与版本号 |
+
+---
+
+## 15. v6.1.45 实施记录：移除按应用自动切档（交由 Scene 接管）
+
+| 项目 | 实施内容 |
+|---|---|
+| 删除功能 | 删除 `vtools/app_mode.sh`；`service.sh` / `restart.sh` / `uninstall.sh` 移除 app_mode 监听启动与清理 |
+| WebUI | 移除设置页「按应用自动切档」开关/状态、`api.setAppMode`、extras 的 `AM` 行解析、demo 对应状态与接口 |
+| 安装文本 | 移除「附加功能默认状态」中的按应用自动切档行 |
+| 文档/描述 | README/调度说明/功能总览/文件表/功耗表移除 app_mode；`module.prop` 描述改为「…温度/电量/帧率守护与数据采样；保留厂商温控，按应用切档由 Scene 接管」；README 注明 Scene 通过 `/data/powercfg.sh` 接管按应用档位 |
+| 版本 | v6.1.45-Ghost（versionCode 20261086）；update.json 同步并刷新 jsDelivr 缓存 |

@@ -221,7 +221,6 @@ start_aux_watcher() {
   fi
 }
 stop_app_watchers() {
-  stop_aux_watcher app_mode.sh "$SD/app_mode.pid"
   stop_aux_watcher thermal_guard.sh "$SD/thermal_guard.pid"
   stop_aux_watcher battery_aware.sh "$SD/battery_aware.pid"
   stop_aux_watcher fps_aware.sh "$SD/fps_aware.pid"
@@ -229,7 +228,6 @@ stop_app_watchers() {
 }
 start_app_watchers() {
   stop_app_watchers
-  start_aux_watcher app_mode.sh "按应用自动切档服务"
   start_aux_watcher thermal_guard.sh "温度保护服务"
   start_aux_watcher battery_aware.sh "电量感知自动降档服务"
   start_aux_watcher fps_aware.sh "帧率感知服务"

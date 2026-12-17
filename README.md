@@ -17,14 +17,13 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 启动加速 `LaunchBoost` | 应用切换时把当前档位各簇频率上限 ×`FreqMulti`（默认 1.25，受硬件上限约束）持续 `BoostRateMs`（v6.1.39 起统一 1.2 秒），并抬高前台 `uclamp.min` 到 `UclampTopAppBoostMin` |
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关 `$SD/screen_aware.conf`（默认开启） |
-| 按应用自动切档 | `vtools/app_mode.sh`：前台应用命中 `$SD/app_mode.conf` 规则（精确或 `com.foo.*` 前缀通配）时切到指定档位，离开恢复进入前档位；尊重应用内手动切档，息屏/温度保护接管时让权；默认关闭，WebUI 可开关 |
 | 温度保护（可选） | `vtools/thermal_guard.sh`：默认关闭；温度达到 `warn_temp`/`crit_temp` 自动降为 `warn_mode`/`crit_mode`，回落至 `cool_temp` 恢复原档位（回差防抖），手动切档进入 hold；只降不升；阈值与档位在 `$SD/thermal_guard.conf` |
 | 电量感知自动降档 | `vtools/battery_aware.sh`：默认开启；电量 ≤20% 自动切 `powersave` 并记录原档位，充电或 ≥25% 恢复（回差防抖）；手动切档进入 hold；阈值在 `$SD/battery_aware.conf` |
 | 帧率感知（FAS-lite） | `vtools/fps_aware.sh`：默认关闭；采样前台图层帧间隔，连续掉帧时临时抬高 `/dev/cpuctl/top-app/cpu.uclamp.min`（默认 60），连续恢复正常后恢复原值；不切档；参数在 `$SD/fps_aware.conf` |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
 | WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
-| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档并读取共享状态 |
-| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 6 个监听（屏幕感知/按应用切档/温度保护/电量感知/帧率感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
+| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档、读取共享状态并按应用接管档位（本模块不内置应用规则） |
+| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 5 个监听（屏幕感知/温度保护/电量感知/帧率感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
 | KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 `update.json`（jsDelivr 加速地址）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
@@ -83,7 +82,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 调度 | SoC/设备信息、当前模式、四档卡片、各 policy 实时频率与系统允许上限（不再显示模式上限），以及设备能提供的电池和温度信息。 |
 | 调校 | 分为“模式参数”和“全局功能”。模式参数针对选中的档位；全局功能配置跨档位设置。 |
 | 日志 | 查看守护进程日志，提供页面上显示的日志操作。 |
-| 设置 | 外观、配置备份/恢复、恢复默认值、守护进程重启、附加功能开关（屏幕/应用/温度/电量/帧率/采样）与关于信息。 |
+| 设置 | 外观、配置备份/恢复、恢复默认值、守护进程重启、附加功能开关（屏幕/温度/电量/帧率/采样）与关于信息。 |
 
 ### 模式选择
 
@@ -213,14 +212,6 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - WebUI：设置页「附加功能」卡片提供屏幕状态感知开关（直接写 `screen_aware.conf`，立即生效）和监听状态；日志页可切换到「服务日志」查看 `[screen]` 记录；息屏自动省电期间首页会提示亮屏后将恢复的档位。
 - 开机服务退出/被停止时会一并结束该守护循环；`restart.sh` 的独立启动回退路径也会补启它。
 
-### 按应用自动切档（`vtools/app_mode.sh`）
-
-- 默认关闭（`enabled=false`），避免默认轮询 `dumpsys` 带来额外开销；在 WebUI 设置页「附加功能」或 `$SD/app_mode.conf` 开启。
-- 规则格式：每行 `包名=档位`，档位为 `powersave`/`balance`/`performance`/`fast`；支持前缀通配 `com.foo.*=performance`（精确匹配优先，其次最长前缀）。`poll_interval` 默认 5 秒（1–60）。
-- 行为：前台应用命中规则时切到规则档位并记录进入前档位；切换到未命中规则的应用时恢复进入前档位（多个规则应用之间切换会沿用最初的原档位）。
-- 尊重手动：应用内用户手动换档后，规则不再覆盖，离开应用时保持用户选择；息屏时清状态并把档位交给屏幕状态感知；刚亮屏 3 秒内先让屏幕感知恢复；`thermal_guard.state` 存在时让权温度保护。
-- 状态文件 `app_mode.state`（`包名|生效档位|进入前档位|mtime`）、`app_mode.pid`；日志 `service.log` 行首 `[app]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/app_mode.sh status`。
-
 ### 温度保护（`vtools/thermal_guard.sh`）
 
 - 默认关闭；配置 `$SD/thermal_guard.conf`：`enabled`、`warn_temp=430`、`crit_temp=450`、`cool_temp=400`（单位 0.1℃，即 43.0/45.0/40.0℃）、`warn_mode=balance`、`crit_mode=powersave`、`poll_interval=10`。
@@ -251,7 +242,7 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - 手动命令：`telemetry.sh sample`（立即采样一条）、`telemetry.sh status`（启用/间隔/样本数/文件大小/最后采样）、`telemetry.sh report`（按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率）。
 - WebUI 设置页「附加功能」提供开关与状态（监听、样本数、文件大小、最近采样时间）。
 
-**档位控制优先级**：用户手动切档 > 温度保护（只降不升）> 屏幕状态感知（息屏）> 电量感知 > 应用规则；帧率感知不切档，只在掉帧时临时抬高前台 uclamp.min。各脚本通过状态文件与 `config.txt` 修改时间互相让权。
+**档位控制优先级**：用户手动切档 > 温度保护（只降不升）> 屏幕状态感知（息屏）> 电量感知；帧率感知不切档，只在掉帧时临时抬高前台 uclamp.min。各脚本通过状态文件与 `config.txt` 修改时间互相让权。按应用切档由 Scene 等外部工具通过 `/data/powercfg.sh` 接管。
 
 ### 接管前快照与异常/卸载还原（`vtools/snapshot.sh`）
 
@@ -279,7 +270,6 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `screen_aware.sh` | 开启 | 1 秒/次 `getprop debug.tracing.screen_state` | 纯 shell 解析配置，仅 1 次属性读取；保证息屏/亮屏及时切换 |
 | `battery_aware.sh` | 开启 | 30 秒/次，读 `capacity`/`status` | 配置未变不重复解析；低电量自动省电反而省电 |
 | `telemetry.sh` | 开启 | 60 秒/次，读约 30 个 sysfs 节点 + 追加 1 行 CSV | 开销极小（每分钟 1 次采样） |
-| `app_mode.sh` | 关闭 | 关闭时 10 秒/次轻量检查（仅 stat 配置文件）；开启后 5 秒/次读前台包名（`dumpsys activity`） | 开启后有可感知开销，按需使用 |
 | `thermal_guard.sh` | 关闭 | 关闭时 10 秒/次轻量检查；开启后 10 秒/次读电池温度 | 开销很小 |
 | `fps_aware.sh` | 关闭 | 关闭时 10 秒/次轻量检查；开启后 3 秒/次 `dumpsys SurfaceFlinger --latency` | 开启后开销最大（SurfaceFlinger dump 较重），建议只在调校/验证时开 |
 
@@ -344,8 +334,8 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `module.prop` | root 模块 ID、名称、版本、版本号、作者、简介与 `updateJson`（指向 jsDelivr 的 `update.json`，供 KSU/Magisk 显示「更新」按钮）。 |
 | `update.json` | 模块更新清单：`version`、`versionCode`、`zipUrl`、`changelog`、`homepage`。 |
 | `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
-| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 6 个监听（屏幕/应用/温度/电量/帧率/采样）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
-| `uninstall.sh` | 停止各监听（屏幕/应用/温度/电量/帧率/采样）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
+| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 5 个监听（屏幕/温度/电量/帧率/采样）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
+| `uninstall.sh` | 停止各监听（屏幕/温度/电量/帧率/采样）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
 | `MW_CpuSpeedController` | 预编译 native 调度守护进程；它负责消费配置并处理运行期调度参数。 |
 | `SUPPORTED_SOC.md` | 配置族覆盖、policy/OPP 校准与 sysfs 能力检测说明。 |
 | `调度说明.md` | 中文 SoC 频点目标、四档逻辑、已知问题和内核边界。 |
@@ -370,7 +360,6 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `vtools/desc.sh` | 更新 root 管理器展示的设备、档位和守护进程状态。 |
 | `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退（并补取快照、补启各监听服务）。 |
 | `vtools/screen_aware.sh` | 屏幕状态感知：息屏自动切 powersave 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关在 `$SD/screen_aware.conf`。 |
-| `vtools/app_mode.sh` | 按应用自动切档：规则在 `$SD/app_mode.conf`，支持前缀通配；进入/离开应用切换与恢复；尊重手动切档与息屏/温度保护让权；默认关闭。 |
 | `vtools/thermal_guard.sh` | 可选温度保护：`$SD/thermal_guard.conf` 配置阈值、回差与目标档位；默认关闭；只降不升；手动切档进入 hold。 |
 | `vtools/battery_aware.sh` | 电量感知自动降档：`$SD/battery_aware.conf`；≤20% 切省电、≥25% 或充电恢复；默认开启。 |
 | `vtools/fps_aware.sh` | 帧率感知（FAS-lite）：`$SD/fps_aware.conf`；掉帧时临时抬高前台 uclamp.min，回落后恢复；默认关闭。 |
@@ -439,7 +428,7 @@ G_CTS is an Android CPU scheduling root module derived from [MoWei CpuTurboSched
 - The installer maps `SM7550*`/`crow` to `SDM7G3` and distinguishes `MTK9200` / `MTK9200+` by policy7 max frequency; `MTK8100` / `MTK1100` use a 2-cluster layout (Small p0 + Big p4).
 - On upgrade the installer backs up the previous `config.ini` (keeps the latest 3) and archives the previous `service.log` as `service.log.old`; `service.sh` rotates logs (256 KB / 1 MB).
 - v6.1.38: per-topology `[Cpuset]` (restricted/system-background = little cluster, foreground 0-6 or 0-7 on 4+4, background 0-2), `IO_Settings.Scheduler = none` with installer preference `none > noop > mq-deadline > kyber > bfq > deadline > cfq`, CPUIdle fallback `configured -> qcom-cpu-lpm -> menu -> teo`, and unified `EasSchedulerValue` (`wakeup 1.5 ms`, `nr_migrate 32`). Details in `CORE_FUNCTIONS.md`.
-- v6.1.39: new optional watchers started by `service.sh`: `vtools/app_mode.sh` (per-app mode rules in `$SD/app_mode.conf`, exact or `com.foo.*` prefix match, restores previous mode on exit, respects manual changes and yields to screen/thermal control; disabled by default) and `vtools/thermal_guard.sh` (threshold + hysteresis thermal step-down/restore in `$SD/thermal_guard.conf`; disabled by default). WebUI settings exposes both toggles. `LaunchBoost.BoostRateMs` unified to 1200 ms and `cpuctlUclampBoostMax` to 80.
+- v6.1.39: optional `vtools/thermal_guard.sh` watcher (threshold + hysteresis thermal step-down/restore in `$SD/thermal_guard.conf`; disabled by default) with WebUI toggle; `LaunchBoost.BoostRateMs` unified to 1200 ms and `cpuctlUclampBoostMax` to 80.
 - v6.1.40: per-tier uclamp/LaunchBoost/hispeed_load (S/A/B tiers), SDM8G2 rate_limit normalized to the standard template, `sparePlan` unified to false, frequency trims for MTK720/SDM750G; new `vtools/battery_aware.sh` (low-battery auto powersave, enabled by default) and `vtools/fps_aware.sh` (FAS-lite jank-triggered top-app uclamp.min boost, disabled by default); WebUI toggles/status for both; installer output reworked into consistent sections with feature-default summary.
 - Screen-state awareness (`vtools/screen_aware.sh`): when the screen turns off and the current mode is not `powersave`, the module records the previous mode and switches to `powersave`; turning the screen back on restores the recorded mode. A manual mode change during screen-off is respected and not overwritten on wake. Toggle with `enabled=true/false` in `/sdcard/Android/MW_CpuSpeedController/screen_aware.conf` (default enabled, no reboot needed), or from the **Additional features** card in the WebUI Settings page; the Logs page can switch between the daemon log and the service log (screen awareness / snapshot records).
 - Original-state snapshot and restore (`vtools/snapshot.sh`): before the daemon first applies settings on each boot, the service saves the pre-takeover cpufreq / uclamp / cpuset / sched / I/O / CPUIdle values to `$SD/snapshot/sysfs.snap`. The snapshot is restored when the daemon exits unexpectedly, when the boot service exits/is stopped, and on uninstall (`take [--force]`, `restore [--quiet]`, `status` are also available manually). Restoration is best-effort: missing or unwritable nodes are skipped, and read-back differences (for example kernel thermal clamping) are reported as warnings rather than failures.

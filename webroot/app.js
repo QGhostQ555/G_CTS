@@ -260,17 +260,6 @@ if [ -s "$SNAP" ]; then
 else
   echo "SNAP|0|0||"
 fi
-AM=0
-if [ -r "$SD/app_mode.conf" ]; then
-  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/app_mode.conf" | tr -d ' "\\r' | head -n1)
-  case "$V" in true|TRUE|True|1|on|ON|yes|YES) AM=1 ;; esac
-fi
-ARC=$(grep -E '^[[:space:]]*[^#[:space:]=]+[[:space:]]*=' "$SD/app_mode.conf" 2>/dev/null | grep -vcE '^[[:space:]]*(enabled|poll_interval)[[:space:]]*=')
-AP=$(cat "$SD/app_mode.pid" 2>/dev/null)
-AAL=0
-case "$AP" in ''|*[!0-9]*) ;; *) kill -0 "$AP" 2>/dev/null && AAL=1 ;; esac
-AST=$(cat "$SD/app_mode.state" 2>/dev/null | tr -d '\\r')
-echo "AM|$AM|$AAL|\${ARC:-0}|$(printf '%s' "$AST" | cut -d'|' -f1)|$(printf '%s' "$AST" | cut -d'|' -f2)"
 TG=0
 if [ -r "$SD/thermal_guard.conf" ]; then
   V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/thermal_guard.conf" | tr -d ' "\\r' | head -n1)
@@ -325,18 +314,6 @@ echo "TM|$TM|$TML|$TCN|$TSZ|$TLST"`, 8000);
   async setScreenAware(on) {
     const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\nenabled=${on ? 'true' : 'false'}\n`;
     const r = await sh(`mkdir -p ${SD} && echo '${b64(text)}' | base64 -d > ${SD}/screen_aware.conf`);
-    return r.errno === 0;
-  },
-  async setAppMode(on) {
-    const v = on ? 'true' : 'false';
-    const r = await sh(`SD=${SD}
-CONF="$SD/app_mode.conf"
-mkdir -p "$SD"
-if [ ! -f "$CONF" ]; then
-  printf '%s\\n' '# G_CTS 按应用自动切档（默认关闭，可在 WebUI 设置页开启）' '# 每行一条规则：包名=档位（powersave / balance / performance / fast）' '# 支持前缀通配：com.example.*=performance' '# 例：' '# com.miHoYo.Yuanshen=performance' "enabled=${v}" 'poll_interval=5' > "$CONF"
-else
-  awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
-fi`);
     return r.errno === 0;
   },
   async setThermalGuard(on) {
@@ -532,7 +509,7 @@ function parseLive(t) {
 }
 function parseExtras(t) {
   const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
-    appEnabled: false, appAlive: false, appRules: 0, appPkg: '', appMode: '', tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '',
+    tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '',
     batEnabled: true, batAlive: false, batCap: '', batState: '', fpsEnabled: false, fpsAlive: false, fpsBoost: false, fpsVal: '', fpsJank: '',
     tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '' };
   String(t || '').split('\n').forEach(ln => {
@@ -547,12 +524,6 @@ function parseExtras(t) {
       o.snapCount = +f[2] || 0;
       o.snapAt = (f[3] || '').trim();
       o.snapBoot = (f[4] || '').trim();
-    } else if (f[0] === 'AM') {
-      o.appEnabled = f[1] === '1';
-      o.appAlive = f[2] === '1';
-      o.appRules = +f[3] || 0;
-      o.appPkg = (f[4] || '').trim();
-      o.appMode = (f[5] || '').trim();
     } else if (f[0] === 'TG') {
       o.tgEnabled = f[1] === '1';
       o.tgAlive = f[2] === '1';
@@ -1028,14 +999,6 @@ function renderSet() {
   const snapSub = ex && ex.snapExists
     ? `已保存 ${ex.snapCount} 项原始值${ex.snapAt ? ' · ' + fmtTime(ex.snapAt) : ''}；异常退出与卸载时自动还原`
     : '尚未生成；开机服务启动守护进程前自动采集，异常退出与卸载时自动还原';
-  const appOn = ex ? ex.appEnabled : false;
-  const appBits = [];
-  if (ex) {
-    appBits.push(`监听${ex.appAlive ? '运行中' : '未运行'}`);
-    appBits.push(`${ex.appRules} 条规则`);
-    if (ex.appPkg) appBits.push(`当前 ${ex.appPkg}${ex.appMode ? ' → ' + ex.appMode : ''}`);
-  }
-  const appSub = `前台应用命中规则时自动切档，离开后恢复${appBits.length ? ' · ' + appBits.join(' · ') : ''}；规则在 app_mode.conf 编辑，开关约 10 秒内生效`;
   const tgOn = ex ? ex.tgEnabled : false;
   const tgBits = [];
   if (ex) {
@@ -1090,7 +1053,6 @@ function renderSet() {
   <h2 class="sec">附加功能</h2>
   <section class="card" style="padding-top:4px;padding-bottom:4px">
     <div class="item"><div class="grow"><div class="t">屏幕状态感知</div><div class="s">${esc(saSub)}</div></div><button class="switch" role="switch" aria-checked="${saOn}" data-act="togglescreen" aria-label="屏幕状态感知"></button></div>
-    <div class="item"><div class="grow"><div class="t">按应用自动切档</div><div class="s">${esc(appSub)}</div></div><button class="switch" role="switch" aria-checked="${appOn}" data-act="toggleappmode" aria-label="按应用自动切档"></button></div>
     <div class="item"><div class="grow"><div class="t">温度保护</div><div class="s">${esc(tgSub)}</div></div><button class="switch" role="switch" aria-checked="${tgOn}" data-act="toggletg" aria-label="温度保护"></button></div>
     <div class="item"><div class="grow"><div class="t">电量感知自动降档</div><div class="s">${esc(batSub)}</div></div><button class="switch" role="switch" aria-checked="${batOn}" data-act="togglebat" aria-label="电量感知自动降档"></button></div>
     <div class="item"><div class="grow"><div class="t">帧率感知（FAS-lite）</div><div class="s">${esc(fpsSub)}</div></div><button class="switch" role="switch" aria-checked="${fpsOn}" data-act="togglefps" aria-label="帧率感知"></button></div>
@@ -1161,13 +1123,6 @@ async function doAct(a, el) {
       if (!ok) return toast('写入 screen_aware.conf 失败');
       await refreshExtras(); rerenderAll();
       return toast(next ? '屏幕状态感知已开启' : '屏幕状态感知已关闭');
-    }
-    case 'toggleappmode': {
-      const next = !(S.extras ? S.extras.appEnabled : false);
-      const ok = await api.setAppMode(next);
-      if (!ok) return toast('写入 app_mode.conf 失败');
-      await refreshExtras(); rerenderAll();
-      return toast(next ? '按应用自动切档已开启' : '按应用自动切档已关闭');
     }
     case 'toggletg': {
       const next = !(S.extras ? S.extras.tgEnabled : false);

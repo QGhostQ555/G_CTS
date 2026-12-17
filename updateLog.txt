@@ -1,3 +1,12 @@
+v6.1.38-Ghost
+- 核心调度功能按 SoC 拓扑深度优化（详见 CORE_FUNCTIONS.md）：
+- Cpuset：按簇拓扑重写 31 个配置——restricted/system_background 改为小核簇（4+4/4+3+1 为 0-3，6+2/6+1+1 为 0-5，8G2 为 0-2/0-3，8G3 为 0-5/0-5，7G3+ 为 0-2），修复原 system_background=1-2 仅 2 核且排除 cpu0、restricted=0-5 含大核、4+4 机型 foreground=0-6 排除 cpu7 的问题；background 8G3 改为 0-1，foreground 8G3 改为 0-6。
+- CFS/EAS 参数：sched_wakeup_granularity_ns 21 个 schedutil 配置由 3200000 统一为 1500000；sched_nr_migrate 30→32；sched_min_granularity_ns 保持 2000000、sched_schedstats 保持 0。
+- I/O：conf 的 IO_Settings.Scheduler 统一为 none（UFS+blk-mq 低开销）；customize.sh 选择顺序改为 none > noop > mq-deadline > kyber > bfq > deadline > cfq，旧内核无 none 自动回退。
+- CPUIdle：customize.sh 改为候选回退（配置值 → qcom-cpu-lpm → menu → teo），选中可用项并回写 config，不再因配置值缺失直接关闭开关。
+- CoreAllocation.cpusetCore 按拓扑校准（8G2 4-7→3-7、8G3 4-7→2-7、8Elite 4-7→6-7、SDM765G 4-7→6-7、SDM7G3+ 3-7 不变）。
+- 新增 CORE_FUNCTIONS.md：EAS/cpuset/负载均衡/线程绑定/IO/队列/CPUIdle/CFS 的权威依据、二进制可调边界、全 31 SoC 矩阵与验证清单；修正调度说明.md 中「EAS 保持关闭」的过时描述。
+
 v6.1.37-Ghost
 - WebUI 调度页移除模式上限展示：模式卡片不再显示「≤ X GHz / 不限频」；实时频率区去掉「模式上限」数值与图例，进度条刻度改为当前系统允许上限（scaling_max_freq），保留当前频率、硬件上限、调速器、电量与温度。
 - WebUI 状态轮询改为全页面生效：在调校/日志/设置页时也会每 5 秒同步模式与守护进程状态，外部切档（息屏自动省电/Scene/其他工具）会即时刷新调校页的当前档位标记与「设为当前模式」按钮；模式切换后调校页也会同步重绘。

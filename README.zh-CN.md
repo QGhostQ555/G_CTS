@@ -89,16 +89,18 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `*CoreMinFreq` | CPU policy 频率下限，单位 kHz；`0` 表示不设置下限。默认配置不锁最低频。 |
 | `UclampTopAppMin/Max`、`UclampForeGroundMin/Max`、`UclampBackGroundMin/Max` | 前台应用、前台组、后台组的 utilization clamp 边界，配置使用 0–100 数值。`UclampTopApplatency_sensitive` 是前台延迟敏感标志（0/1），具体支持由内核决定。 |
 | `[ParamSchedPath]` 与 `ParamSched1`–`ParamSched12` | `ParamSchedPathN` 把编号参数映射到 governor 参数名；对应模式里的 `ParamSchedN` 是写入值。节点必须由当前 policy/governor 导出。`up_rate_limit_us`、`down_rate_limit_us` 的单位为 µs。 |
-| `[Cpuset]` | `top_app`、`foreground`、`restricted`、`system_background`、`background` 的 CPU 列表，使用 Linux cpulist 格式，如 `0-3,6`。受设备实际 CPU 数和系统 cpuset 限制。 |
-| `[IO_Settings] Scheduler` | 对块设备队列选择 I/O scheduler。安装时求各队列共同支持项，并选择兼容默认；此项是设备存储队列能力，不是 SoC 必然特征，也不是普适性能排名。 |
+| `[Cpuset]` | `top_app`、`foreground`、`restricted`、`system_background`、`background` 的 CPU 列表，使用 Linux cpulist 格式，如 `0-3,6`。v6.1.38 起按簇拓扑生成：`foreground` 3 簇及以上为 0-6（4+4 双簇为 0-7）；`restricted`/`system_background` 为小核簇（0-3 或 0-5，8G2 为 0-2/0-3，8G3 为 0-5/0-5）；`background` 为 0-2（8G3 为 0-1）。受设备实际 CPU 数和系统 cpuset 限制。 |
+| `[IO_Settings] Scheduler` | 对块设备队列选择 I/O scheduler。v6.1.38 起模板为 `none`（UFS + blk-mq 低开销），安装时按 `none > noop > mq-deadline > kyber > bfq > deadline > cfq` 选各队列共同支持的第一项。 |
 | `[IO_Settings] IO_optimization` | 守护进程的 I/O 队列调优开关。要求所有目标队列的 `iostats`、`nomerges` 节点及 scheduler 检查具备支持条件。 |
-| `[CpuIdle] current_governor` | 请求的 CPUIdle governor。要求设备提供 `available_governors`、可写 `current_governor` 且配置值在可用列表中。 |
+| `[CpuIdle] current_governor` | 请求的 CPUIdle governor（骁龙 `qcom-cpu-lpm`、联发科 `menu`）。安装器按 `配置值 → qcom-cpu-lpm → menu → teo` 回退，选中可用项并回写配置；全部不可用才关闭开关。 |
 | `[LaunchBoost] BoostRateMs` | 启动加速时长，毫秒（默认配置 1200 或 1500）。 |
 | `[LaunchBoost] FreqMulti` | 启动加速频率倍数，实际生效范围取决于守护进程实现与设备 policy。 |
 | `[LaunchBoost] UclampTopAppBoostMin` | 启动加速期间前台应用的 uclamp 下限，0–100 配置刻度。 |
 | `ufsClkGate` / `NetWorkOpt` | 模式级 UFS 时钟门控和网络优化布尔值。当前 31 个配置统一为 省电/均衡 `ufsClkGate=true`、性能/极速 `false`；`NetWorkOpt` 仅极速为 `true`。 |
 | `ParamSchedPath3/4` | 当前统一为 `hispeed_load`（四档 95/90/80/70）与 `pl`（仅 walt 配置，0/1/1/1）；节点不存在时守护进程写入失败跳过。 |
 | `[function] LaunchBoost` / `AffintySetter` / `CpuIdleScaling_Governor` / `EasScheduler` | 当前 31 个配置均为 `true`；`AffintySetter` 与其它绑核模块冲突时可在 WebUI 关闭。 |
+| `[EasSchedulerValue]` | 31 个配置统一 `sched_min_granularity_ns=2000000`、`sched_wakeup_granularity_ns=1500000`、`sched_nr_migrate=32`、`sched_schedstats=0`；`sched_migration_cost_ns` 由二进制硬编码，无法配置。 |
+| `[CoreAllocation] cpusetCore` | 按拓扑校准为第二簇起点（4+3+1/4+4 为 4-7，6+2 为 6-7，8G2 为 3-7，8G3 为 2-7）；`sparePlan` 语义未文档化，保持现状。 |
 **不要把一个机型的 policy 编号、devfreq 路径、governor 参数或 OPP 值直接套到另一台手机。** sysfs 节点可写仅代表具备尝试条件，不代表 SELinux、驱动或守护进程接受该值。
 
 ## 四档档位详解（v6.1.36 统一模板）
@@ -257,6 +259,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `TUNING_RESEARCH.md` | 控制变量的真机 A/B 测试与采样结果解释。 |
 | `调度说明.md` | 中文 SoC 频点目标、四档逻辑、已知问题和内核边界。 |
 | `DEEP_RESEARCH.md` | 深度打磨报告：模块级检查、全 31 SoC 四档参数矩阵、外部资料核查与后续建议。 |
+| `CORE_FUNCTIONS.md` | 核心调度功能深度优化：EAS、cpuset、负载均衡、关键线程绑定、I/O 调度器、队列优化、CPUIdle、CFS/EAS 参数（含二进制可调边界与全 SoC 矩阵）。 |
 | `SOC_OPTIMIZATION.md` | 全 SoC 参数优化清单（P0 缺陷、P1 mdocs 频率、P2 规范化、P3 比例带归一）及实施状态。 |
 | `updateLog.txt` | 版本改动记录。 |
 | `LICENSE`（发布包需包含） | 上游 GPL-3.0 许可证文本。发布时保留原始许可证和作者声明。 |

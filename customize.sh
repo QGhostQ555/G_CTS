@@ -260,7 +260,9 @@ if [ "$io_queues" -eq 0 ] || [ "$io_sched_ok" -ne 1 ] || [ "$io_seen" -eq 0 ] ||
   io_summary="I/O scheduler：未全量支持/可写 · 开关关闭"
 else
   io_pick=""
-  for preferred in mq-deadline kyber bfq none; do
+  # 现代 UFS + blk-mq 设备优先 none（无调度器开销，合并由 nomerges 控制）；
+  # 旧内核无 none 时依次回退 noop / mq-deadline / kyber / bfq / deadline / cfq
+  for preferred in none noop mq-deadline kyber bfq deadline cfq; do
     case " $io_common " in *" $preferred "*) io_pick=$preferred; break ;; esac
   done
   [ -n "$io_pick" ] || io_pick=${io_common%% *}
@@ -277,12 +279,23 @@ idle_file="$CPUDIR/cpuidle/current_governor"
 idle_available="$(cat "$CPUDIR/cpuidle/available_governors" 2>/dev/null)"
 idle_current="$(cat "$idle_file" 2>/dev/null)"
 idle_config="$(ini_get "$SD/config.ini" CpuIdle current_governor)"
-case " $idle_available " in *" $idle_config "*) idle_choice_ok=1 ;; *) idle_choice_ok=0 ;; esac
-if [ -z "$idle_available" ] || [ -z "$idle_current" ] || [ ! -w "$idle_file" ] || [ "$idle_choice_ok" -ne 1 ]; then
+idle_pick=""
+# 首选配置值（骁龙 qcom-cpu-lpm / 联发科 menu）；不可用时按候选表回退，
+# 内核文档：menu 为 tickless 默认，TEO 为定时器事件导向的备选（常更准）
+for cand in "$idle_config" qcom-cpu-lpm menu teo; do
+  [ -n "$cand" ] || continue
+  case " $idle_available " in
+    *" $cand "*) idle_pick=$cand; break ;;
+  esac
+done
+if [ -z "$idle_available" ] || [ -z "$idle_current" ] || [ ! -w "$idle_file" ] || [ -z "$idle_pick" ]; then
   ini_set "$SD/config.ini" function CpuIdleScaling_Governor false
   idle_summary="CPUIdle：无可写接口/配置值不支持 · 开关关闭"
 else
-  idle_summary="CPUIdle：可用项 $idle_available · 当前 $idle_current"
+  if [ "$idle_pick" != "$idle_config" ]; then
+    ini_set "$SD/config.ini" CpuIdle current_governor "\"$idle_pick\""
+  fi
+  idle_summary="CPUIdle：可用项 $idle_available · 当前 $idle_current · 目标 $idle_pick"
 fi
 say "  │ $io_summary"
 say "  │ $io_tune_summary"

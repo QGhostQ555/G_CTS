@@ -213,3 +213,49 @@
 - 功能开关：`LaunchBoost`、`CpuIdleScaling_Governor`、`EasScheduler`、`AffintySetter`、`cpuset`、`LoadBalancing`、`AdjIOScheduler` 全部为 true（`LaunchBoost` 之前仅 SDM660、`AffintySetter` 之前仅 3 个配置、`CpuIdleScaling_Governor` 之前仅 SDM660、`EasScheduler` 之前 865/870 为 false）。
 - 调速器参数：`ParamSchedPath1/2` 为 up/down_rate_limit_us（按各配置顺序），`ParamSchedPath3` 为 hispeed_load，`ParamSchedPath4` 为 pl（仅 walt）；10 个 walt 配置 `sched_wakeup_granularity_ns=1500000`。
 - 仍待真机验证：新映射 `SM7550*/crow`、`mt6985` 分支；`hispeed_load`/`pl` 在目标内核是否存在并生效；`AffintySetter` 与厂商调度的兼容性；各 SoC 新频率上限的功耗/流畅度表现。
+
+---
+
+## 9. 后续深度打磨研究与 v6.1.39 新功能（2026-12）
+
+### 9.1 本轮新增功能（已实现）
+
+| 功能 | 脚本 | 设计要点 |
+|---|---|---|
+| 按应用自动切档 | `vtools/app_mode.sh` | 配置 `$SD/app_mode.conf`（`enabled`、`poll_interval`、每行 `包名=档位`，支持 `com.foo.*` 最长前缀通配）；轮询 `dumpsys activity activities`（回退 `dumpsys window`）取前台包名；进入命中应用切到规则档位并记录进入前档位，离开恢复；应用内手动切档（config.txt 变化且档位不再是规则写入值）视为用户接管，离开不覆盖；息屏清状态让权 `screen_aware.sh`；刚亮屏 3 秒内让 `screen_aware` 先恢复；`thermal_guard.state` 存在时让权温度保护。状态文件 `app_mode.state`（`pkg|applied|prev|mtime`），日志 `[app]`。 |
+| 温度保护（可选） | `vtools/thermal_guard.sh` | 配置 `$SD/thermal_guard.conf`：`enabled=false` 默认关，`warn_temp=430 / crit_temp=450 / cool_temp=400`（0.1℃），`warn_mode=balance / crit_mode=powersave`，`poll_interval=10`；读 `/sys/class/power_supply/battery/temp`（回退 `bms/temp`、battery 型 thermal_zone），>1000 自动按 m℃ 折算；warn→crit 升级、回落至 cool 恢复原档位（回差防抖）；接管期间手动切档进入 `hold`，等温度回落到 cool 再恢复监测；息屏不动作。日志 `[thermal]`。 |
+| 参数规范化 | `conf/*.ini` | `[LaunchBoost] BoostRateMs` 统一 1200 ms（原 13 个配置为 1500）；`[CoreAllocation] cpuctlUclampBoostMax` 统一 80（SDM7G2+/SDM7sG2 原 100）。 |
+| WebUI | `webroot/app.js` | 设置页「附加功能」新增「按应用自动切档」「温度保护」两个开关与状态（监听、规则数、当前前台命中、电池温度、保护级别）；开关只改写 `enabled=` 行，保留用户规则。 |
+
+**档位控制优先级（实际实现）**：用户手动切档 > 温度保护（hold 前）> 屏幕状态感知（息屏 powersave）> 应用规则；各脚本通过状态文件与 `config.txt` mtime 互相让权，不写同一时刻的冲突档位。
+
+### 9.2 各机型参数还能打磨的点（按收益/风险排序）
+
+| 优先级 | 项 | 现状 | 可打磨方向 | 依据/风险 |
+|---|---|---|---|---|
+| P1 | uclamp 分机型 | 30 个配置统一模板；SDM8G2 均衡/性能为 25–100/55/30、35–100/80/35 | 对 8G3/8Elite/9400+ 试点后台 `UclampBackGroundMax` 30→25、前台 max 100→85（CHIRI sm8550 实测口径） | 内核文档：background uclamp.max 越低越偏置小核省电；但 max 聚合会让同 rq 大任务抵消限频，需 A/B |
+| P1 | 触摸/启动升频时长 | LaunchBoost 统一 1200 ms、×1.25、TopAppBoostMin 20 | 可按档位或按 SoC 代际微调 `BoostRateMs`（老机型 1500）；`UclampTopAppBoostMin` 20→30 试点 | 上游语义明确，风险低；需观察待机与发热 |
+| P1 | `hispeed_load` | 统一 95/90/80/70 | walt 配置若内核有 `hispeed_freq` 才有明显作用；当前只设 load，收益有限 | 二进制 schema 为 per-mode 单值，无法 per-policy 写 `hispeed_freq`；留待重写 |
+| P2 | `NetWorkOpt` | 仅 fast=true | 可试点 performance 也开（`busy_read/busy_poll`） | 只影响网络等待延迟，需 A/B |
+| P2 | `CoreAllocation.sparePlan` | 仅 SDM7G3/7G3+ true | 语义未文档化，先确认二进制写哪些节点再推广 | 盲开有风险 |
+| P2 | 温度保护阈值 | 43/45/40℃ 默认 | 按 SoC 发热特性给推荐值（旗舰 45/48/42，中端 42/44/39） | 电池温度节点口径因 OEM 而异，需真机读回 |
+| P3 | 频率上限 | 已按 mdocs 与比例带归一 | 用 `ab_sample.sh` + 帧率采样建立每机型自有数据后微调 | 已无公开数据增量 |
+| P3 | cpuset | 已按拓扑 | 可按 RAM 容量（8/12/16GB）收窄 background | 收益小，需大样本 |
+
+### 9.3 新功能与算法路线（规划，未实现）
+
+| 优先级 | 功能 | 算法/数据源 | 难点与风险 |
+|---|---|---|---|
+| P1 | 电量感知自动降档 | 读 `/sys/class/power_supply/battery/capacity` 与 `status`：电量 ≤20% 且未充电 → powersave 并记录原档位，充电或 >25% 恢复；与 `screen_aware` 同构 | 与屏幕感知/应用规则优先级需统一状态机；实现成本低 |
+| P1 | 帧率感知（FAS-lite） | 采样 `dumpsys SurfaceFlinger --latency` 或 `dumpsys gfxinfo <pkg> framestats`，1–2 s 窗口算 jank 比例；jank>阈值 → 临时抬高前台 `cpu.uclamp.min` 或切 performance，连续 N 个窗口正常则恢复 | 轮询开销、SELinux 权限、与守护进程写 uclamp 的竞态（守护进程仅在切档/重载时写，临时写需退出时恢复） |
+| P2 | 遥测与 A/B 分析器 | 扩展 `ab_sample.sh` 追加 `status.csv`（时间、档位、各簇频率/上限、温度、电量、jank），配 `ab_analyze.sh` 输出均值/分位/降频次数对比 | 纯只读，风险低；需定义采样窗口与指标 |
+| P2 | 游戏自动识别 | 结合 `app_mode` 规则 + 帧率持续高位 + 前台包名后缀/包名库 | 误判会费电；建议默认只做规则不自动猜 |
+| P3 | 触摸升频 | `/dev/input` 事件或 `getevent -c` 触发短暂 boost | 权限与功耗；与 LaunchBoost 重叠，收益待验证 |
+| P3 | WebUI 规则编辑器 | 在设置页增删 `包名=档位` 规则并写回 `app_mode.conf` | 纯前端/文本编辑，成本中等 |
+| P3 | 守护进程重写后的算法能力 | per-mode/per-policy CFS 参数、`read_ahead_kb/nr_requests/rq_affinity`、EEVDF `sched_base_slice`、类 CHIRI CLG 的闭环上限 | 需 Rust 重写与真机验证，超出当前二进制边界 |
+
+### 9.4 验证建议
+
+- 应用规则：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/app_mode.sh status`，日志看 `[app]` 行；切换游戏/视频验证进入与离开恢复。
+- 温度保护：`thermal_guard.sh status`；可临时把 `warn_temp` 调到当前温度附近验证触发与回落恢复。
+- 两者都遵循「用户手动切档优先」，若与其他调度/绑核模块同时使用，先在 WebUI 关闭对应开关再排查。

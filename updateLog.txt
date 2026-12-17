@@ -1,3 +1,10 @@
+v6.1.39-Ghost
+- 新增「按应用自动切档」（vtools/app_mode.sh，默认关闭）：$SD/app_mode.conf 每行 包名=档位，支持 com.foo.* 最长前缀通配；进入命中应用切档并记录进入前档位，离开恢复（多规则应用间切换沿用最初原档位）；应用内手动切档后不覆盖；息屏清状态让权屏幕感知，刚亮屏 3 秒内等待屏幕感知恢复，thermal_guard.state 存在时让权温度保护；日志 [app]。
+- 新增「温度保护」（vtools/thermal_guard.sh，默认关闭）：$SD/thermal_guard.conf 配置 enabled / warn_temp / crit_temp / cool_temp（0.1℃）/ warn_mode / crit_mode / poll_interval；读 battery/temp（回退 bms/temp、battery 型 thermal_zone，>1000 按 m℃ 折算）；warn→crit 升级、≤cool 恢复原档位（回差防抖）；接管期间手动切档进入 hold，温度回落后恢复监测；日志 [thermal]。
+- 开机看护、restart.sh 回退启动、uninstall.sh 清理均已接入两个新监听服务；WebUI 设置页「附加功能」新增按应用自动切档、温度保护开关与状态显示（含规则数、当前前台命中、电池温度、保护级别），开关只改写 enabled= 行保留用户规则；demo 模式同步。
+- 参数规范化：31 个配置 [LaunchBoost] BoostRateMs 统一 1200ms（原 13 个为 1500）；[CoreAllocation] cpuctlUclampBoostMax 统一 80（SDM7G2+/SDM7sG2 原 100）。
+- DEEP_RESEARCH.md 追加第 9 节：后续深度打磨方向（各机型参数、电量感知、帧率感知 FAS-lite、遥测分析、触摸升频、规则编辑器、重写后能力）与验证建议。
+
 v6.1.38-Ghost
 - 核心调度功能按 SoC 拓扑深度优化（详见 CORE_FUNCTIONS.md）：
 - Cpuset：按簇拓扑重写 31 个配置——restricted/system_background 改为小核簇（4+4/4+3+1 为 0-3，6+2/6+1+1 为 0-5，8G2 为 0-2/0-3，8G3 为 0-5/0-5，7G3+ 为 0-2），修复原 system_background=1-2 仅 2 核且排除 cpu0、restricted=0-5 含大核、4+4 机型 foreground=0-6 排除 cpu7 的问题；background 8G3 改为 0-1，foreground 8G3 改为 0-6。

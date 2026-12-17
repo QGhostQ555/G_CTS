@@ -191,6 +191,44 @@ start_screen_watcher() {
     log_service "屏幕状态感知已启动（PID $SCREEN_PID）"
   fi
 }
+stop_aux_watcher() {
+  script="$1"; pidfile="$2"
+  pid="$(cat "$pidfile" 2>/dev/null)"
+  case "$pid" in
+    ''|*[!0-9]*) rm -f "$pidfile"; return 0 ;;
+  esac
+  cmdline=
+  [ -r "/proc/$pid/cmdline" ] &&
+    cmdline="$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+  case "$cmdline" in
+    *"$script"*)
+      kill "$pid" 2>/dev/null
+      tries=0
+      while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 10 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+      done
+      kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+      ;;
+  esac
+  rm -f "$pidfile"
+}
+start_aux_watcher() {
+  script="$1"; label="$2"
+  if [ -f "$MODDIR/vtools/$script" ]; then
+    sh "$MODDIR/vtools/$script" watch >/dev/null 2>&1 &
+    log_service "$label 已启动（PID $!）"
+  fi
+}
+stop_app_watchers() {
+  stop_aux_watcher app_mode.sh "$SD/app_mode.pid"
+  stop_aux_watcher thermal_guard.sh "$SD/thermal_guard.pid"
+}
+start_app_watchers() {
+  stop_app_watchers
+  start_aux_watcher app_mode.sh "按应用自动切档服务"
+  start_aux_watcher thermal_guard.sh "温度保护服务"
+}
 restore_snapshot_on_exit() {
   [ -s "$SD/snapshot/sysfs.snap" ] || return 0
   [ -f "$MODDIR/vtools/snapshot.sh" ] || return 0
@@ -199,6 +237,7 @@ restore_snapshot_on_exit() {
 }
 cleanup_service() {
   stop_screen_watcher
+  stop_app_watchers
   if [ -n "$DPID" ]; then
     kill "$DPID" 2>/dev/null
     wait "$DPID" 2>/dev/null
@@ -247,6 +286,7 @@ if [ -f "$MODDIR/vtools/snapshot.sh" ]; then
     log_service "接管前原始状态快照失败（继续启动）"
 fi
 start_screen_watcher
+start_app_watchers
 
 restart_delay=2
 while :; do

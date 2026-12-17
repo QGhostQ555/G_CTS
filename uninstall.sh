@@ -35,7 +35,9 @@ stop_pidfile() {
   esac
 }
 
-# 先停开机服务看护与屏幕感知，避免它们继续拉起守护进程或改写档位
+# 先停开机服务看护与各监听服务，避免它们继续拉起守护进程或改写档位
+stop_pidfile "$SD/app_mode.pid" "app_mode.sh"
+stop_pidfile "$SD/thermal_guard.pid" "thermal_guard.sh"
 stop_pidfile "$SD/screen_aware.pid" "screen_aware.sh"
 stop_pidfile "$SD/service.pid" "service.sh"
 killall -9 MW_CpuSpeedController 2>/dev/null

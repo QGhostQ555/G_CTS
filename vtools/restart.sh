@@ -19,6 +19,11 @@ screen_watcher_alive() {
   case "$sw_pid" in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$sw_pid" 2>/dev/null
 }
+aux_watcher_alive() {
+  aw_pid="$(cat "$1" 2>/dev/null)"
+  case "$aw_pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$aw_pid" 2>/dev/null
+}
 
 [ -x "$BIN" ] || chmod 0755 "$BIN" 2>/dev/null
 [ -x "$BIN" ] || fail "守护进程不存在或不可执行：$BIN"
@@ -100,6 +105,12 @@ while [ "$i" -lt 12 ]; do
     printf '%s\n' "$DPID" > "$SD/daemon.pid"
     if [ -f "$MODDIR/vtools/screen_aware.sh" ] && ! screen_watcher_alive; then
       setsid nohup sh "$MODDIR/vtools/screen_aware.sh" watch >/dev/null 2>&1 &
+    fi
+    if [ -f "$MODDIR/vtools/app_mode.sh" ] && ! aux_watcher_alive "$SD/app_mode.pid"; then
+      setsid nohup sh "$MODDIR/vtools/app_mode.sh" watch >/dev/null 2>&1 &
+    fi
+    if [ -f "$MODDIR/vtools/thermal_guard.sh" ] && ! aux_watcher_alive "$SD/thermal_guard.pid"; then
+      setsid nohup sh "$MODDIR/vtools/thermal_guard.sh" watch >/dev/null 2>&1 &
     fi
     sh "$MODDIR/vtools/desc.sh" >/dev/null 2>&1
     echo "running"

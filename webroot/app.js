@@ -281,7 +281,28 @@ TAL=0
 case "$TP" in ''|*[!0-9]*) ;; *) kill -0 "$TP" 2>/dev/null && TAL=1 ;; esac
 TT=$(cat /sys/class/power_supply/battery/temp 2>/dev/null | tr -d '\\r\\n ')
 TL=$(cut -d'|' -f1 "$SD/thermal_guard.state" 2>/dev/null)
-echo "TG|$TG|$TAL|$TT|$TL"`, 8000);
+echo "TG|$TG|$TAL|$TT|$TL"
+BA=1
+if [ -r "$SD/battery_aware.conf" ]; then
+  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/battery_aware.conf" | tr -d ' "\\r' | head -n1)
+  case "$V" in false|FALSE|False|0|off|no) BA=0 ;; esac
+fi
+BP=$(cat "$SD/battery_aware.pid" 2>/dev/null)
+BAL=0
+case "$BP" in ''|*[!0-9]*) ;; *) kill -0 "$BP" 2>/dev/null && BAL=1 ;; esac
+BC=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null | tr -d '\\r\\n ')
+BST=$(cut -d'|' -f1 "$SD/battery_aware.state" 2>/dev/null)
+echo "BA|$BA|$BAL|$BC|$BST"
+FP=0
+if [ -r "$SD/fps_aware.conf" ]; then
+  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/fps_aware.conf" | tr -d ' "\\r' | head -n1)
+  case "$V" in true|TRUE|True|1|on|ON|yes|YES) FP=1 ;; esac
+fi
+FPP=$(cat "$SD/fps_aware.pid" 2>/dev/null)
+FAL=0
+case "$FPP" in ''|*[!0-9]*) ;; *) kill -0 "$FPP" 2>/dev/null && FAL=1 ;; esac
+FST=$(cat "$SD/fps_aware.state" 2>/dev/null | tr -d '\\r')
+echo "FP|$FP|$FAL|$(printf '%s' "$FST" | cut -d'|' -f1)|$(printf '%s' "$FST" | cut -d'|' -f5)|$(printf '%s' "$FST" | cut -d'|' -f6)"`, 8000);
     return r.stdout;
   },
   async setScreenAware(on) {
@@ -308,6 +329,30 @@ CONF="$SD/thermal_guard.conf"
 mkdir -p "$SD"
 if [ ! -f "$CONF" ]; then
   printf '%s\\n' '# G_CTS 温度保护（默认关闭，可在 WebUI 设置页开启）' '# 温度单位 0.1℃：430 = 43.0℃；cool_temp 为回落恢复阈值（回差）' "enabled=${v}" 'warn_temp=430' 'crit_temp=450' 'cool_temp=400' 'warn_mode=balance' 'crit_mode=powersave' 'poll_interval=10' > "$CONF"
+else
+  awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+fi`);
+    return r.errno === 0;
+  },
+  async setBatteryAware(on) {
+    const v = on ? 'true' : 'false';
+    const r = await sh(`SD=${SD}
+CONF="$SD/battery_aware.conf"
+mkdir -p "$SD"
+if [ ! -f "$CONF" ]; then
+  printf '%s\\n' '# G_CTS 电量感知自动降档（默认开启，可在 WebUI 设置页关闭）' "enabled=${v}" 'low_threshold=20' 'restore_threshold=25' 'target_mode=powersave' 'poll_interval=30' > "$CONF"
+else
+  awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+fi`);
+    return r.errno === 0;
+  },
+  async setFpsAware(on) {
+    const v = on ? 'true' : 'false';
+    const r = await sh(`SD=${SD}
+CONF="$SD/fps_aware.conf"
+mkdir -p "$SD"
+if [ ! -f "$CONF" ]; then
+  printf '%s\\n' '# G_CTS 帧率感知（FAS-lite，默认关闭，可在 WebUI 设置页开启）' "enabled=${v}" 'poll_interval=2' 'jank_enter=0.15' 'jank_exit=0.08' 'boost_uclamp=60' 'min_frames=30' > "$CONF"
 else
   awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 fi`);
@@ -458,7 +503,8 @@ function parseLive(t) {
 }
 function parseExtras(t) {
   const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
-    appEnabled: false, appAlive: false, appRules: 0, appPkg: '', appMode: '', tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '' };
+    appEnabled: false, appAlive: false, appRules: 0, appPkg: '', appMode: '', tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '',
+    batEnabled: true, batAlive: false, batCap: '', batState: '', fpsEnabled: false, fpsAlive: false, fpsBoost: false, fpsVal: '', fpsJank: '' };
   String(t || '').split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
     if (f[0] === 'SA') {
@@ -482,6 +528,17 @@ function parseExtras(t) {
       o.tgAlive = f[2] === '1';
       o.tgTemp = (f[3] || '').trim();
       o.tgLevel = (f[4] || '').trim();
+    } else if (f[0] === 'BA') {
+      o.batEnabled = f[1] === '1';
+      o.batAlive = f[2] === '1';
+      o.batCap = (f[3] || '').trim();
+      o.batState = (f[4] || '').trim();
+    } else if (f[0] === 'FP') {
+      o.fpsEnabled = f[1] === '1';
+      o.fpsAlive = f[2] === '1';
+      o.fpsBoost = f[3] === '1';
+      o.fpsVal = (f[4] || '').trim();
+      o.fpsJank = (f[5] || '').trim();
     }
   });
   return o;
@@ -954,6 +1011,23 @@ function renderSet() {
     else if (ex.tgLevel === 'hold') tgBits.push('用户接管中');
   }
   const tgSub = `温度达到阈值自动降档、回落后恢复（默认 43℃ 均衡 / 45℃ 省电 / 40℃ 恢复）${tgBits.length ? ' · ' + tgBits.join(' · ') : ''}；开关立即生效`;
+  const batOn = ex ? ex.batEnabled : true;
+  const batBits = [];
+  if (ex) {
+    batBits.push(`监听${ex.batAlive ? '运行中' : '未运行'}`);
+    if (ex.batCap) batBits.push(`电量 ${ex.batCap}%`);
+    if (ex.batState === 'hold') batBits.push('用户接管中');
+    else if (ex.batState && MID[ex.batState]) batBits.push('已接管 → ' + MID[ex.batState].name);
+  }
+  const batSub = `电量 ≤20% 自动切省电、≥25% 或充电恢复${batBits.length ? ' · ' + batBits.join(' · ') : ''}；开关立即生效`;
+  const fpsOn = ex ? ex.fpsEnabled : false;
+  const fpsBits = [];
+  if (ex) {
+    fpsBits.push(`监听${ex.fpsAlive ? '运行中' : '未运行'}`);
+    if (ex.fpsBoost) fpsBits.push('掉帧提频中');
+    if (ex.fpsVal) fpsBits.push(`最近 ${ex.fpsVal} fps${ex.fpsJank ? ' / 掉帧 ' + ex.fpsJank : ''}`);
+  }
+  const fpsSub = `采样前台帧间隔，连续掉帧临时抬高前台 uclamp.min，回落后恢复${fpsBits.length ? ' · ' + fpsBits.join(' · ') : ''}；开关立即生效`;
   p.innerHTML = `
   <h2 class="sec">外观</h2>
   <section class="card"><div class="seg" role="radiogroup">${th.map(([k, n, i]) => `<button class="press ${prefs.theme === k ? 'on' : ''}" data-theme="${k}" role="radio" aria-checked="${prefs.theme === k}">${ic(i)}${n}</button>`).join('')}</div>
@@ -973,6 +1047,8 @@ function renderSet() {
     <div class="item"><div class="grow"><div class="t">屏幕状态感知</div><div class="s">${esc(saSub)}</div></div><button class="switch" role="switch" aria-checked="${saOn}" data-act="togglescreen" aria-label="屏幕状态感知"></button></div>
     <div class="item"><div class="grow"><div class="t">按应用自动切档</div><div class="s">${esc(appSub)}</div></div><button class="switch" role="switch" aria-checked="${appOn}" data-act="toggleappmode" aria-label="按应用自动切档"></button></div>
     <div class="item"><div class="grow"><div class="t">温度保护</div><div class="s">${esc(tgSub)}</div></div><button class="switch" role="switch" aria-checked="${tgOn}" data-act="toggletg" aria-label="温度保护"></button></div>
+    <div class="item"><div class="grow"><div class="t">电量感知自动降档</div><div class="s">${esc(batSub)}</div></div><button class="switch" role="switch" aria-checked="${batOn}" data-act="togglebat" aria-label="电量感知自动降档"></button></div>
+    <div class="item"><div class="grow"><div class="t">帧率感知（FAS-lite）</div><div class="s">${esc(fpsSub)}</div></div><button class="switch" role="switch" aria-checked="${fpsOn}" data-act="togglefps" aria-label="帧率感知"></button></div>
     <div class="item"><div class="grow"><div class="t">接管前原始状态快照</div><div class="s">${esc(snapSub)}</div></div></div>
   </section>
   <h2 class="sec">关于</h2>
@@ -1053,6 +1129,20 @@ async function doAct(a, el) {
       if (!ok) return toast('写入 thermal_guard.conf 失败');
       await refreshExtras(); rerenderAll();
       return toast(next ? '温度保护已开启' : '温度保护已关闭');
+    }
+    case 'togglebat': {
+      const next = !(S.extras ? S.extras.batEnabled : true);
+      const ok = await api.setBatteryAware(next);
+      if (!ok) return toast('写入 battery_aware.conf 失败');
+      await refreshExtras(); rerenderAll();
+      return toast(next ? '电量感知自动降档已开启' : '电量感知自动降档已关闭');
+    }
+    case 'togglefps': {
+      const next = !(S.extras ? S.extras.fpsEnabled : false);
+      const ok = await api.setFpsAware(next);
+      if (!ok) return toast('写入 fps_aware.conf 失败');
+      await refreshExtras(); rerenderAll();
+      return toast(next ? '帧率感知已开启' : '帧率感知已关闭');
     }
     case 'backup': { const n = await api.backup(); return toast(n ? '已备份：' + n.replace('config.ini.', '') : '备份失败'); }
     case 'restore': {

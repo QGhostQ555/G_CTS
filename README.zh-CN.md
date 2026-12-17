@@ -18,11 +18,13 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关 `$SD/screen_aware.conf`（默认开启） |
 | 按应用自动切档 | `vtools/app_mode.sh`：前台应用命中 `$SD/app_mode.conf` 规则（精确或 `com.foo.*` 前缀通配）时切到指定档位，离开恢复进入前档位；尊重应用内手动切档，息屏/温度保护接管时让权；默认关闭，WebUI 可开关 |
-| 温度保护（可选） | `vtools/thermal_guard.sh`：默认关闭；温度达到 `warn_temp`/`crit_temp` 自动降为 `warn_mode`/`crit_mode`，回落至 `cool_temp` 恢复原档位（回差防抖），手动切档进入 hold；阈值与档位在 `$SD/thermal_guard.conf` |
+| 温度保护（可选） | `vtools/thermal_guard.sh`：默认关闭；温度达到 `warn_temp`/`crit_temp` 自动降为 `warn_mode`/`crit_mode`，回落至 `cool_temp` 恢复原档位（回差防抖），手动切档进入 hold；只降不升；阈值与档位在 `$SD/thermal_guard.conf` |
+| 电量感知自动降档 | `vtools/battery_aware.sh`：默认开启；电量 ≤20% 自动切 `powersave` 并记录原档位，充电或 ≥25% 恢复（回差防抖）；手动切档进入 hold；阈值在 `$SD/battery_aware.conf` |
+| 帧率感知（FAS-lite） | `vtools/fps_aware.sh`：默认关闭；采样前台图层帧间隔，连续掉帧时临时抬高 `/dev/cpuctl/top-app/cpu.uclamp.min`（默认 60），连续恢复正常后恢复原值；不切档；参数在 `$SD/fps_aware.conf` |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
 | WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
 | Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档并读取共享状态 |
-| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动屏幕感知/按应用切档/温度保护监听、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
+| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 5 个监听（屏幕感知/按应用切档/温度保护/电量感知/帧率感知）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 真机 A/B 采样 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
@@ -99,10 +101,10 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `[LaunchBoost] FreqMulti` | 启动加速频率倍数，实际生效范围取决于守护进程实现与设备 policy。 |
 | `[LaunchBoost] UclampTopAppBoostMin` | 启动加速期间前台应用的 uclamp 下限，0–100 配置刻度。 |
 | `ufsClkGate` / `NetWorkOpt` | 模式级 UFS 时钟门控和网络优化布尔值。当前 31 个配置统一为 省电/均衡 `ufsClkGate=true`、性能/极速 `false`；`NetWorkOpt` 仅极速为 `true`。 |
-| `ParamSchedPath3/4` | 当前统一为 `hispeed_load`（四档 95/90/80/70）与 `pl`（仅 walt 配置，0/1/1/1）；节点不存在时守护进程写入失败跳过。 |
+| `ParamSchedPath3/4` | `hispeed_load`：10 个 walt 配置 92/86/76/66，其余 schedutil 配置 95/90/80/70；`pl`（仅 walt 配置，0/1/1/1）；节点不存在时守护进程写入失败跳过。 |
 | `[function] LaunchBoost` / `AffintySetter` / `CpuIdleScaling_Governor` / `EasScheduler` | 当前 31 个配置均为 `true`；`AffintySetter` 与其它绑核模块冲突时可在 WebUI 关闭。 |
 | `[EasSchedulerValue]` | 31 个配置统一 `sched_min_granularity_ns=2000000`、`sched_wakeup_granularity_ns=1500000`、`sched_nr_migrate=32`、`sched_schedstats=0`；`sched_migration_cost_ns` 由二进制硬编码，无法配置。 |
-| `[CoreAllocation] cpusetCore` | 按拓扑校准为第二簇起点（4+3+1/4+4 为 4-7，6+2 为 6-7，8G2 为 3-7，8G3 为 2-7）；`sparePlan` 语义未文档化，保持现状。 |
+| `[CoreAllocation] cpusetCore` | 按拓扑校准为第二簇起点（4+3+1/4+4 为 4-7，6+2 为 6-7，8G2 为 3-7，8G3 为 2-7）；`cpuctlUclampBoostMin/Max` 统一 0/80；`sparePlan` 统一 `false`（语义未文档化，保守关闭）。 |
 **不要把一个机型的 policy 编号、devfreq 路径、governor 参数或 OPP 值直接套到另一台手机。** sysfs 节点可写仅代表具备尝试条件，不代表 SELinux、驱动或守护进程接受该值。
 
 ## 四档档位详解（v6.1.36 统一模板）
@@ -117,18 +119,18 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `scaling_governor` | 按 SoC：`walt`（较新骁龙）或 `schedutil`（其余/MTK），安装器校验回退 | 同左 | 同左 | 同左 |
 | `*CoreMaxFreq` | 各簇约 68% 峰值（按 SoC 目标，见下表；安装器吸附到真机 OPP） | 约 80% 峰值 | 约 92% 峰值（8G2 等有 mdocs 数据的机型按甜点/边际能效微调） | 各实际 policy 最高可读 OPP（安装器校准） |
 | `*CoreMinFreq` | `0`（不锁最低频） | `0` | `0` | `0` |
-| `UclampTopAppMin/Max` | 0–90 | 8–100（SDM8G2 为 25–100） | 15–100（SDM8G2 为 35–100） | 100–100 |
+| `UclampTopAppMin/Max`（分机型） | 0–90（全机型） | S 级 20–100（8G2 25–100）/ A 级 15–100 / B 级 8–100 | S 级 30–100（8G2 35–100）/ A 级 25–100 / B 级 15–100 | 100–100 |
 | `UclampTopApplatency_sensitive` | 0 | 1 | 1 | 1 |
-| `UclampForeGroundMin/Max` | 0–50 | 0–55 | 0–65（SDM8G2 为 0–80） | 0–100 |
-| `UclampBackGroundMin/Max` | 0–15 | 0–30 | 0–35 | 0–100 |
-| `ParamSched` 升频间隔 / 降频间隔 | 1500 / 1000 µs | 500 / 3000 µs（SDM8G2 为 500 / 10000） | 0 / 6000 µs（SDM8G2 为 0 / 12000） | 0 / 12000 µs（SDM8G2 为 0 / 20000） |
-| `ParamSchedPath3 = hispeed_load` | 95 | 90 | 80 | 70 |
+| `UclampForeGroundMin/Max`（分机型） | 0–50 | 0–55（全机型） | S 级 0–75（8G2 0–80）/ A 级 0–70 / B 级 0–65 | 0–100 |
+| `UclampBackGroundMin/Max`（分机型） | 0–15 | S/A 级 0–25 / B 级 0–30 | 0–35 | 0–100 |
+| `ParamSched` 升频间隔 / 降频间隔 | 1500 / 1000 µs | 500 / 3000 µs | 0 / 6000 µs | 0 / 12000 µs |
+| `ParamSchedPath3 = hispeed_load` | walt 92 / 其余 95 | walt 86 / 其余 90 | walt 76 / 其余 80 | walt 66 / 其余 70 |
 | `ParamSchedPath4 = pl`（仅 walt 配置） | 0 | 1 | 1 | 1 |
 | `ufsClkGate` | true | true | false | false |
 | `NetWorkOpt` | false | false | false | true |
-| `LaunchBoost`（全局） | 生效：应用切换时短暂 ×1.25 上限 | 同左 | 同左 | 同左 |
+| `LaunchBoost`（全局，分机型） | 生效：应用切换时短暂 ×1.25 上限；时长 S 级 1000 ms / A 级 1200 ms / B 级 1500 ms；`UclampTopAppBoostMin` S 级 25 / 其余 20 | 同左 | 同左 | 同左 |
 
-> 说明：`ParamSchedPath1/2` 在不同配置中 `up_rate_limit_us` / `down_rate_limit_us` 的顺序可能不同（MTK 系为 Path1=down、Path2=up），以各 conf 实际映射为准；上表按语义（升/降）列出。`EasSchedulerValue`：`sched_min_granularity_ns=2000000`、`sched_nr_migrate=30`、`sched_schedstats=0`，`sched_wakeup_granularity_ns` 在 10 个 walt 配置为 `1500000`、其余为 `3200000`。`CpuIdle.current_governor`：骁龙配置 `qcom-cpu-lpm`，联发科配置 `menu`，安装器按 `available_governors` 校验。
+> 说明：`ParamSchedPath1/2` 在不同配置中 `up_rate_limit_us` / `down_rate_limit_us` 的顺序可能不同（MTK 系为 Path1=down、Path2=up），以各 conf 实际映射为准；上表按语义（升/降）列出，SDM8G2 的 rate_limit 特例已统一为标准模板。分机型等级：**S 级** = SDM8G2/8G3/8Elite、MTK9200/9200+/9300+/9400+；**A 级** = SDM8G1/8G1+/888/7G3/7G3+/7G2+/865/870、MTK9000/8400Ultra/8300/8300Ultra；**B 级** = 其余 12 个配置。`EasSchedulerValue`：全部 31 个配置统一 `sched_min_granularity_ns=2000000`、`sched_wakeup_granularity_ns=1500000`、`sched_nr_migrate=32`、`sched_schedstats=0`。`CpuIdle.current_governor`：骁龙配置 `qcom-cpu-lpm`，联发科配置 `menu`，安装器按 `available_governors` 回退校验。
 
 ### 各 SoC 四档频率上限（kHz，设计目标；安装器按真机 OPP 向下吸附）
 
@@ -139,7 +141,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | MTK1080 | S=p0,B=p6 | 1360000/1800000 | 1600000/2000000 | 1840000/2400000 | 2000000/2600000 |
 | MTK1100 | S=p0,B=p4 | 1360000/1740000 | 1600000/1985000 | 1800000/2354000 | 2000000/2600000 |
 | MTK1200 | S=p0,M=p4,B=p7 | 1360000/1855000/1820000 | 1600000/2200000/2463000 | 1840000/2392000/2713000 | 2000000/2600000/3000000 |
-| MTK720 | S=p0,B=p6 | 1500000/1418000 | 1750000/1650000 | 2000000/2118000 | 2000000/2400000 |
+| MTK720 | S=p0,B=p6 | 1500000/1418000 | 1750000/1650000 | 1840000/2118000 | 2000000/2400000 |
 | MTK8100 | S=p0,B=p4 | 1400000/1600000 | 1600000/2280000 | 1840000/2600000 | 2000000/2850000 |
 | MTK8200 | S=p0,M=p4,B=p7 | 1360000/2050000/2000000 | 1600000/2450000/2550000 | 1840000/2750000/2750000 | 2000000/3000000/3100000 |
 | MTK8300 | S=p0,M=p4,B=p7 | 1496000/2176000/2300000 | 1800000/2620000/2500000 | 2000000/2660000/2700000 | 2200000/3200000/3350000 |
@@ -152,7 +154,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | MTK9400+ | S=p0,M=p4,B=p7 | 1632000/2300000/2400000 | 1920000/2600000/2600000 | 2208000/3000000/3300000 | 2400000/3300000/3730000 |
 | MTKG99 | S=p0,B=p6 | 1360000/1496000 | 1600000/1800000 | 1840000/2000000 | 2000000/2200000 |
 | SDM660 | M=p0,B=p4 | 1235000/1391000 | 1530000/1766000 | 1751000/2031000 | 1843200/2208000 |
-| SDM750G | M=p0,B=p6 | 1227000/1501000 | 1444000/1766000 | 1747200/2031000 | 1804800/2208000 |
+| SDM750G | M=p0,B=p6 | 1227000/1501000 | 1444000/1766000 | 1660000/2031000 | 1804800/2208000 |
 | SDM765G | S=p0,M=p6,B=p7 | 1516800/1728000/1766400 | 1516800/1728000/2016000 | 1715000/2031000/2232000 | 1804800/2208000/2400000 |
 | SDM7G2+ | S=p0,M=p4,B=p7 | 1227000/1697000/1985000 | 1444000/2112000/2476800 | 1660000/2342400/2707200 | 1804800/2496000/2918400 |
 | SDM7G3 | S=p0,M=p4,B=p7 | 1227000/1645000/1776000 | 1444000/1935000/2089000 | 1660000/2226000/2402000 | 1804800/2419200/2611200 |
@@ -203,7 +205,21 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - 行为：≥`warn_temp` 切 `warn_mode`，≥`crit_temp` 升到 `crit_mode`；温度 ≤`cool_temp` 恢复原档位（回差防抖）；接管期间用户手动切档则进入 `hold`，等温度回落到 `cool_temp` 后再恢复监测；息屏时不动作。
 - 状态文件 `thermal_guard.state`（`级别|原档位|mtime|生效档位`）、`thermal_guard.pid`；日志 `[thermal]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/thermal_guard.sh status`。
 
-**档位控制优先级**：用户手动切档 > 温度保护 > 屏幕状态感知（息屏）> 应用规则；各脚本通过状态文件与 `config.txt` 修改时间互相让权。
+### 电量感知自动降档（`vtools/battery_aware.sh`）
+
+- 默认开启；配置 `$SD/battery_aware.conf`：`enabled=true`、`low_threshold=20`、`restore_threshold=25`、`target_mode=powersave`、`poll_interval=30`。
+- 电量 ≤20%（未充电）时切到 `powersave` 并记录原档位；电量 ≥25% 或开始充电时恢复原档位；中间区间保持（回差防抖）。
+- 手动切档后进入 `hold`，等电量恢复/充电后再重新监测；息屏清状态让权屏幕感知；温度保护接管期间让权。
+- 状态 `battery_aware.state`、`battery_aware.pid`；日志 `[battery]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/battery_aware.sh status`。
+
+### 帧率感知 FAS-lite（`vtools/fps_aware.sh`）
+
+- 默认关闭；配置 `$SD/fps_aware.conf`：`enabled=false`、`poll_interval=2`、`jank_enter=0.15`、`jank_exit=0.08`、`boost_uclamp=60`、`min_frames=30`。
+- 采样：`dumpsys SurfaceFlinger --list` 找前台图层 → `--latency <layer>` 取帧时间戳，计算 fps 与掉帧比例（帧间隔 >1.5×刷新周期记为掉帧）。
+- 算法：连续 2 次掉帧比例 ≥ `jank_enter` 时把 `/dev/cpuctl/top-app/cpu.uclamp.min` 抬到 `boost_uclamp`（记录原值，若原值已更高则不接管）；持续提频期间若守护进程切档写入新值会更新记录并重新抬高；连续 3 次 ≤ `jank_exit` 恢复原值。只调 uclamp，不切档；息屏/关闭时恢复原值。
+- 状态 `fps_aware.state`（`boosting|bad|good|saved|fps|jank`）、`fps_aware.pid`；日志 `[fps]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/fps_aware.sh status`。
+
+**档位控制优先级**：用户手动切档 > 温度保护（只降不升）> 屏幕状态感知（息屏）> 电量感知 > 应用规则；帧率感知不切档，只在掉帧时临时抬高前台 uclamp.min。各脚本通过状态文件与 `config.txt` 修改时间互相让权。
 
 ### 接管前快照与异常/卸载还原（`vtools/snapshot.sh`）
 
@@ -271,8 +287,8 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `README.zh-CN.md` | 本文：中文功能、交互、参数、文件和适配说明。 |
 | `module.prop` | root 模块 ID、名称、版本、作者及管理器显示简介。 |
 | `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
-| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动屏幕状态感知/按应用切档/温度保护监听并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
-| `uninstall.sh` | 停止各监听（屏幕感知/按应用切档/温度保护）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
+| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 5 个监听（屏幕/应用/温度/电量/帧率）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
+| `uninstall.sh` | 停止各监听（屏幕/应用/温度/电量/帧率）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
 | `MW_CpuSpeedController` | 预编译 native 调度守护进程；它负责消费配置并处理运行期调度参数。 |
 | `SUPPORTED_SOC.md` | 配置族覆盖、policy/OPP 校准与 sysfs 能力检测说明。 |
 | `TUNING_RESEARCH.md` | 控制变量的真机 A/B 测试与采样结果解释。 |
@@ -296,10 +312,12 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `vtools/gen_json.sh` | 从 `module.prop` 生成 Scene 使用的 `powercfg.json`。 |
 | `vtools/init_vtools.sh` | 安装时把 Scene JSON 与 `powercfg.sh` 部署到 `/data`，初始化共享模式文件。 |
 | `vtools/desc.sh` | 更新 root 管理器展示的设备、档位和守护进程状态。 |
-| `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退（并补取快照、补启屏幕感知/应用规则/温度保护）。 |
+| `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退（并补取快照、补启各监听服务）。 |
 | `vtools/screen_aware.sh` | 屏幕状态感知：息屏自动切 powersave 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关在 `$SD/screen_aware.conf`。 |
 | `vtools/app_mode.sh` | 按应用自动切档：规则在 `$SD/app_mode.conf`，支持前缀通配；进入/离开应用切换与恢复；尊重手动切档与息屏/温度保护让权；默认关闭。 |
-| `vtools/thermal_guard.sh` | 可选温度保护：`$SD/thermal_guard.conf` 配置阈值、回差与目标档位；默认关闭；手动切档进入 hold。 |
+| `vtools/thermal_guard.sh` | 可选温度保护：`$SD/thermal_guard.conf` 配置阈值、回差与目标档位；默认关闭；只降不升；手动切档进入 hold。 |
+| `vtools/battery_aware.sh` | 电量感知自动降档：`$SD/battery_aware.conf`；≤20% 切省电、≥25% 或充电恢复；默认开启。 |
+| `vtools/fps_aware.sh` | 帧率感知（FAS-lite）：`$SD/fps_aware.conf`；掉帧时临时抬高前台 uclamp.min，回落后恢复；默认关闭。 |
 | `vtools/snapshot.sh` | 接管前原始 sysfs 状态快照与还原；支持 `take [--force]` / `restore [--quiet]` / `status`。 |
 | `vtools/legacy_gpu_restore.sh` | 旧版 GPU 原值记录恢复（不依赖旧 `/data/powercfg.sh`；供安装器/卸载脚本回退使用）。 |
 | `vtools/ab_sample.sh` | 只读采集电量、温度、CPU policy 和可用降频计数；不切模式、不写节点。 |

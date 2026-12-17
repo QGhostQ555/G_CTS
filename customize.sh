@@ -15,8 +15,7 @@ if ! command -v abort >/dev/null 2>&1; then
   abort() { ui_print "$1"; exit 1; }
 fi
 say() { ui_print "$1"; }
-
-say "G_CTS 安装脚本开始执行"
+sec() { say " "; say "▌ $1"; }
 
 hr()  { say "──────────────────────────────"; }
 
@@ -168,6 +167,7 @@ fi
 banner() {
   hr
   say "G_CTS $(grep_ver) · Ghost"
+  say "四档调度 · 按 SoC 拓扑校准 · 附加守护脚本"
   hr
 }
 grep_ver() { sed -n 's/^version=//p' "$MODPATH/module.prop" | head -n1; }
@@ -176,7 +176,8 @@ grep_ver() { sed -n 's/^version=//p' "$MODPATH/module.prop" | head -n1; }
 
 device_info() {
   dev=$(prop ro.product.marketname); [ -z "$dev" ] && dev=$(prop ro.product.model)
-  say "设备：$dev · SoC：$(soc_model) · Android $(prop ro.build.version.release)"
+  say "设备  $dev"
+  say "芯片  $(soc_model) · Android $(prop ro.build.version.release) · 内核 $(uname -r 2>/dev/null)"
 }
 
 
@@ -188,22 +189,22 @@ if [ "$cfgname" = "unsupported" ] || [ -z "$cfgname" ]; then
   target="$(prop ro.product.board)"; cfgname="$(get_config_name "$target")"
 fi
 if [ "$cfgname" = "unsupported" ] || [ -z "$cfgname" ] || [ ! -f "$MODPATH/conf/$cfgname.ini" ]; then
-  say " "; say "▌ 识别失败"
-  say "  处理器 [$target] 暂不支持。"
-  say "  当前安装脚本映射支持的配置："
-  say "  配置代号：$SUPPORTED_LIST"
+  sec "识别失败"
+  say "  处理器 [$target] 暂不支持，已中止安装（未改动系统文件）。"
+  say "  当前支持的配置代号（共 31 个）："
+  say "  $SUPPORTED_LIST"
   abort "! 不支持的处理器：$target"
 fi
 
 SRC="$MODPATH/conf/$cfgname.ini"
 cpu_name="$(ini_get "$SRC" meta name)"
 
-say " "; say "▌ 处理器识别"
-say "  型号     $cpu_name"
-say "  配置档   $cfgname  （按本机 policy 校准）"
-say "  以下频率单位为 GHz；档位值是允许上限，不代表 CPU 会持续运行在该频率。"
+sec "处理器识别"
+say "  配置名称   $cpu_name"
+say "  配置代号   $cfgname（安装时按本机 policy / OPP / 调速器校准）"
+say "  说明       频率单位为 GHz；档位值是允许上限，不代表 CPU 会持续运行在该频率"
 
-say " "; say "▌ 部署配置"
+sec "部署配置"
 mkdir -p "$SD"
 # 升级时归档旧版 service.log，避免旧版功能（GPU/线程亲和等）遗留日志混入新版本排查
 if [ -s "$SD/service.log" ]; then
@@ -224,11 +225,10 @@ ini_ensure_false "$SD/config.ini" function DisableQcomGpu ||
   abort "! 无法将旧版 GPU Boost 开关固定为关闭"
 ini_ensure_false "$SD/config.ini" Other AdjQcomBus_dcvs ||
   abort "! 无法将旧版 GPU 总线开关固定为关闭"
-say "  已复制 $cpu_name 的四档配置到 $SD/config.ini。"
-say "  后续会按本机 CPU policy 校验簇映射，并校准各档频率上限。"
+say "  已复制 $cpu_name 的四档配置到 $SD/config.ini"
+say "  旧配置已备份为 config.ini.bak.*（保留最近 3 份）"
 
-say " "
-say "  ┌─ 本机能力检测 ──────────────────┐"
+sec "本机能力检测"
 io_common=""; io_seen=0; io_queues=0; io_sched_ok=1; io_tune_ok=1; io_tuned=0
 for queue in /sys/block/*/queue; do
   [ -d "$queue" ] || continue
@@ -297,14 +297,13 @@ else
   fi
   idle_summary="CPUIdle：可用项 $idle_available · 当前 $idle_current · 目标 $idle_pick"
 fi
-say "  │ $io_summary"
-say "  │ $io_tune_summary"
-say "  │ $idle_summary"
-say "  └────────────────────────────────┘"
+say "  · $io_summary"
+say "  · $io_tune_summary"
+say "  · $idle_summary"
 
 # 校验 CoreFramework：本机不存在的 policy 从配置中移除，避免「大核无频率」幽灵簇
 # （部分 8Gen2 / OEM 内核不单独暴露 policy5，A710 可能并入其他 policy）
-say " "; say "▌ CPU 簇与 policy 校验"
+sec "CPU 簇与 policy 校验"
 say "  policy 是内核实际控制的一组 CPU；同一 policy 内核心共用频率上下限。"
 for nm in Small Medium Big SuperBig; do
   p="$(ini_get "$SD/config.ini" CoreFramework ${nm}CorePath)"
@@ -324,7 +323,7 @@ for nm in Small Medium Big SuperBig; do
   fi
 done
 
-say " "; say "▌ CPU 频率校准"
+sec "CPU 频率校准"
 say "  各档上限吸附到本机 OPP；极速档使用最高可用频点，不锁最低频。"
 changed=0
 for nm in Small Medium Big SuperBig; do
@@ -383,7 +382,7 @@ fi
 ini_set "$SD/config.ini" fast UclampTopAppMin 100
 say "  极速档前台 uclamp.min=100；全档 CPU 最低频不锁定。"
 # 调速器按每个实际控制簇校验；只有所有相关 policy 都支持 schedutil 时才安全回退。
-say " "; say "▌ 调速器兼容性校验"
+sec "调速器兼容性校验"
 for m in $MODES; do
   g="$(ini_get "$SD/config.ini" "$m" scaling_governor)"
   unavailable=0; schedutil_ok=1
@@ -409,16 +408,22 @@ cp -f "$SD/config.ini" "$MODPATH/config.default.ini"
      # WebUI「恢复出厂」使用
 
 # 模式状态、Scene 接口
-say " "; say "▌ 接口与状态"
+sec "接口与状态"
 killall -9 MW_CpuSpeedController 2>/dev/null
 cur="$(cat "$SD/config.txt" 2>/dev/null)"
 case "$cur" in powersave|balance|performance|fast) ;; *) echo balance > "$SD/config.txt"; cur=balance ;; esac
 sh "$MODPATH/vtools/init_vtools.sh" "$MODPATH/module.prop"
-say "  当前模式 $(mode_cn "$cur")（可在 WebUI 或 Scene 中切换）"
-say "  配置已按本机 policy/OPP 校准；当前模式将在重启后的守护进程启动时应用。"
-say "  省电优先请选择省电档；极速档开放全簇最高频，持续负载会增加耗电和发热。"
-say "  MIUI/厂商温控保持启用；本模块不会关闭温控或锁定 CPU 最低频率。"
-say "  已部署 /data/powercfg.sh 与 powercfg.json，Scene 可直接切换四档。"
+say "  当前模式   $(mode_cn "$cur")（可在 WebUI 或 Scene 中切换）"
+say "  接口部署   已写入 /data/powercfg.sh 与 /data/powercfg.json"
+say "  温控策略   厂商温控保持启用；不锁 CPU 最低频率、不改 GPU"
+
+sec "附加功能默认状态"
+say "  · 屏幕状态感知       开启  （息屏自动省电、亮屏恢复原档位）"
+say "  · 电量感知自动降档   开启  （电量 ≤20% 切省电，≥25% 或充电恢复）"
+say "  · 按应用自动切档     关闭  （在 WebUI 开启后编辑 app_mode.conf 规则）"
+say "  · 温度保护           关闭  （默认 43℃ 降均衡 / 45℃ 降省电 / 40℃ 恢复）"
+say "  · 帧率感知 FAS-lite  关闭  （掉帧时临时抬高前台 uclamp.min，回落后恢复）"
+say "  · 以上均可在 WebUI → 设置 → 附加功能 中开关，修改立即生效"
 sh "$MODPATH/vtools/desc.sh" "$MODPATH/module.prop" 2>/dev/null
 
 rm -rf "$MODPATH/conf"
@@ -426,8 +431,9 @@ chmod 0755 "$MODPATH"/*.sh "$MODPATH"/vtools/*.sh "$MODPATH/MW_CpuSpeedControlle
   abort "! 无法设置模块脚本与守护进程的执行权限"
 
 say " "; hr
-say "安装完成：SoC 配置、CPU policy、OPP 与调速器检查已结束。"
-say "请重启设备后应用本次配置；WebUI 可查看频率、温度和模式状态。"
-say "注意：安装配置不保证延长续航，实际效果取决于模式、负载、屏幕及网络。"
-
+say "安装完成 · G_CTS $(grep_ver)"
+say "  · 请重启设备后应用本次配置"
+say "  · 首次开机将采集接管前 sysfs 快照（$SD/snapshot），异常退出/卸载时自动还原"
+say "  · WebUI 可查看频率、温度、模式与附加功能状态；日志在 $SD/service.log"
+say "  · 配置不保证延长续航，实际效果取决于模式、负载、屏幕、温度与网络"
 hr

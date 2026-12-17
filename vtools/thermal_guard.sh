@@ -49,6 +49,16 @@ file_mtime() {
   stat -c %Y "$1" 2>/dev/null || date +%s 2>/dev/null
 }
 
+mode_rank() {
+  case "$1" in
+    powersave) echo 0 ;;
+    balance) echo 1 ;;
+    performance) echo 2 ;;
+    fast) echo 3 ;;
+    *) echo 9 ;;
+  esac
+}
+
 fmt_temp() {
   t="$1"
   case "$t" in ''|*[!0-9-]*) printf '%s' "$t"; return ;; esac
@@ -220,6 +230,11 @@ tick() {
       write_state "$nl" "$cur" "$cur_mtime" "$cur"
       return 0
     fi
+    # 温度保护只降不升：当前档位已低于目标档位（如电量感知已切到 powersave）时只记录状态
+    if [ "$(mode_rank "$target")" -ge "$(mode_rank "$cur")" ]; then
+      write_state "$nl" "$cur" "$cur_mtime" "$cur"
+      return 0
+    fi
     if switch_mode "$target"; then
       m2="$(file_mtime "$SD/config.txt")"
       write_state "$nl" "$cur" "$m2" "$target"
@@ -233,10 +248,14 @@ tick() {
   if [ "$level" = warn ]; then
     if [ "$temp" -ge "$CRIT" ]; then
       if [ "$cur" != "$CRIT_MODE" ]; then
-        if switch_mode "$CRIT_MODE"; then
-          m2="$(file_mtime "$SD/config.txt")"
-          write_state crit "$s_prev" "$m2" "$CRIT_MODE"
-          log_thermal "温度 $(fmt_temp "$temp")℃ 升至 crit：$cur → $CRIT_MODE"
+        if [ "$(mode_rank "$CRIT_MODE")" -lt "$(mode_rank "$cur")" ]; then
+          if switch_mode "$CRIT_MODE"; then
+            m2="$(file_mtime "$SD/config.txt")"
+            write_state crit "$s_prev" "$m2" "$CRIT_MODE"
+            log_thermal "温度 $(fmt_temp "$temp")℃ 升至 crit：$cur → $CRIT_MODE"
+          fi
+        else
+          write_state crit "$s_prev" "$cur_mtime" "$cur"
         fi
       fi
       return 0

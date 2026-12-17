@@ -387,16 +387,6 @@ else
 fi`);
     return r.errno === 0;
   },
-  async checkUpdate() {
-    const r = await sh(`sh ${MOD}/vtools/update_check.sh check`, 12000);
-    return (r.stdout || '').trim();
-  },
-  async openUrl(u) {
-    const safe = String(u || '').replace(/'/g, "'\\''");
-    if (!safe) return false;
-    const r = await sh(`am start -a android.intent.action.VIEW -d '${safe}' >/dev/null 2>&1`);
-    return r.errno === 0;
-  },
 };
 
 
@@ -441,7 +431,7 @@ const S = {
   info: null, ini: null, mode: 'balance', running: false, demo: false, ready: false, error: null,
   page: 'home', tab: 'mode', edit: 'balance', live: null, busy: false, saving: false,
   logs: null, logLv: 'ALL', logQ: '', logSrc: 'daemon', open: { freq: true },
-  extras: null, update: null,
+  extras: null,
   clusters: [], profile: '', soc: null,
 };
 
@@ -588,21 +578,6 @@ function parseExtras(t) {
     }
   });
   return o;
-}
-function parseUpdate(t) {
-  const lines = String(t || '').trim().split('\n').filter(Boolean);
-  const f = (lines[lines.length - 1] || '').split('|');
-  if (f[0] === 'NEW') return { state: 'new', latest: f[1] || '未知', code: +f[2] || 0, zip: f[3] || '', changelog: f[4] || '', home: f[5] || '' };
-  if (f[0] === 'OK') return { state: 'ok', latest: f[1] || '未知', code: +f[2] || 0 };
-  return { state: 'err', msg: f[1] || '检查失败' };
-}
-async function doCheckUpdate(manual) {
-  let raw = '';
-  try { raw = await api.checkUpdate(); } catch { raw = 'ERR|检查更新失败'; }
-  S.update = parseUpdate(raw);
-  if (S.page === 'set') renderSet();
-  if (manual) toast(S.update.state === 'new' ? `发现新版本 ${S.update.latest}` : S.update.state === 'ok' ? '已是最新版本' : '检查更新失败：' + (S.update.msg || ''));
-  else if (S.update.state === 'new') toast(`发现新版本 ${S.update.latest}，可在设置页查看`);
 }
 const fmtTime = s => {
   const d = new Date((+s || 0) * 1000);
@@ -1122,21 +1097,6 @@ function renderSet() {
     <div class="item"><div class="grow"><div class="t">数据采样</div><div class="s">${esc(tmSub)}</div></div><button class="switch" role="switch" aria-checked="${tmOn}" data-act="toggletm" aria-label="数据采样"></button></div>
     <div class="item"><div class="grow"><div class="t">接管前原始状态快照</div><div class="s">${esc(snapSub)}</div></div></div>
   </section>
-  <h2 class="sec">更新</h2>
-  <section class="card">
-    <div class="kv"><span>当前版本</span><span>G_CTS ${esc(S.info.mod.ver || '')}${S.info.mod.code ? '（' + esc(S.info.mod.code) + '）' : ''}</span></div>
-    ${S.update
-      ? (S.update.state === 'new'
-        ? `<div class="kv"><span>最新版本</span><span>${esc(S.update.latest)}（${S.update.code}）</span></div>
-    <p class="hint" style="margin:6px 0 8px">检测到新版本。下载 zip 后在 KernelSU / Magisk 管理器中刷入即可；管理器本身也会依据 module.prop 的 updateJson 提示更新。</p>
-    <button class="item press" data-act="openupdate">${ic('down')}<div class="grow"><div class="t">打开更新下载页</div><div class="s">${esc(S.update.changelog || S.update.home || 'GitHub Releases')}</div></div></button>
-    <button class="item press" data-act="copyupdate">${ic('copy')}<div class="grow"><div class="t">复制更新包链接</div><div class="s">${esc(S.update.zip || '')}</div></div></button>`
-        : S.update.state === 'ok'
-          ? `<div class="kv"><span>最新版本</span><span>${esc(S.update.latest)}（已是最新）</span></div>`
-          : `<div class="kv"><span>检查结果</span><span>${esc(S.update.msg || '检查失败')}</span></div>`)
-      : `<div class="kv"><span>最新版本</span><span>未检查</span></div>`}
-    <button class="item press" data-act="checkupdate">${ic('refresh')}<div class="grow"><div class="t">检查更新</div><div class="s">从 GitHub 读取 update.json 并比较 versionCode</div></div></button>
-  </section>
   <h2 class="sec">关于</h2>
   <section class="card">
     <div class="kv"><span>模块</span><span>G_CTS ${esc(S.info.mod.ver || '')}</span></div>
@@ -1237,22 +1197,6 @@ async function doAct(a, el) {
       await refreshExtras(); rerenderAll();
       return toast(next ? '数据采样已开启' : '数据采样已关闭');
     }
-    case 'checkupdate': { toast('正在检查更新…'); await doCheckUpdate(true); return; }
-    case 'openupdate': {
-      const u = S.update && (S.update.changelog || S.update.home || S.update.zip);
-      if (!u) return toast('暂无更新链接');
-      const ok = await api.openUrl(u);
-      if (!ok) { try { await navigator.clipboard.writeText(u); } catch {} return toast('无法打开浏览器，已复制更新页链接'); }
-      return;
-    }
-    case 'copyupdate': {
-      const u = S.update && S.update.zip;
-      if (!u) return toast('暂无更新链接');
-      try { await navigator.clipboard.writeText(u); } catch {
-        const ta = document.createElement('textarea'); ta.value = u; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove();
-      }
-      return toast('已复制更新包链接');
-    }
     case 'backup': { const n = await api.backup(); return toast(n ? '已备份：' + n.replace('config.ini.', '') : '备份失败'); }
     case 'restore': {
       const l = await api.backups(); if (!l.length) return toast('没有可用的备份');
@@ -1327,7 +1271,6 @@ async function boot() {
     S.ready = true;
   }
   applyTheme(); rerenderAll(); renderNav();
-  if (S.ready && !S.error) setTimeout(() => { if (!S.update) doCheckUpdate(false); }, 1200);
 }
 boot();
 setInterval(pollLive, 5000);

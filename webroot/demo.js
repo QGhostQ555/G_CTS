@@ -41,8 +41,6 @@ window.__demoApi = {
   async setThermalGuard(on) { tgOn = !!on; return true; },
   async setBatteryAware(on) { batOn = !!on; return true; },
   async setFpsAware(on) { fpsOn = !!on; return true; },
-  async setTelemetry(on) { tmOn = !!on; return true; },
-  async checkUpdate() { await wait(300); return 'NEW|v6.1.42-Ghost|20261083|https://github.com/QGhostQ555/G_CTS/releases/download/v6.1.42-Ghost/G_CTS-v6.1.42-Ghost.zip|https://github.com/QGhostQ555/G_CTS/releases/tag/v6.1.42-Ghost|https://github.com/QGhostQ555/G_CTS'; },
-  async openUrl() { return true; }
+  async setTelemetry(on) { tmOn = !!on; return true; }
 };
 })();

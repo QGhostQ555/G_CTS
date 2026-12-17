@@ -1,3 +1,8 @@
+v6.1.44-Ghost
+- 只保留 KSU/Magisk 管理器更新：确认管理器读取 module.prop 的 updateJson 并按 versionCode 比较，在模块卡片「卸载」左侧显示「更新」按钮；updateJson 改用 jsDelivr 地址（cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json）避免 raw 超时；每次发布后 purge jsDelivr 缓存。
+- 移除 WebUI 内部更新功能：删除设置页「更新」卡片、检查更新/打开下载页/复制链接、启动自动检查、api.checkUpdate/openUrl、parseUpdate/doCheckUpdate、demo 对应接口及 vtools/update_check.sh。
+- README 重写更新章节（原理、update.json 字段、jsDelivr 说明、看不到更新按钮的排查步骤）；DEEP_RESEARCH 追加第 14 节。
+
 v6.1.43-Ghost
 - 常驻监听降耗：app_mode / thermal_guard / battery_aware / fps_aware / telemetry 增加配置 mtime 缓存（配置文件未变不再逐行 fork tr/sed 解析，轮询只剩 1 次 stat）；enabled=false 时改为 10 秒退避；fps_aware 默认 poll_interval 2→3 秒；WebUI 对应开关提示改为「约 10 秒内生效」。
 - README 增加「功耗与待机开销」章节（常驻组件开销表、降耗优化、亮屏侧取舍与省电建议）；DEEP_RESEARCH 追加第 13 节。

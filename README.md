@@ -27,7 +27,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 6 个监听（屏幕感知/按应用切档/温度保护/电量感知/帧率感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
-| 更新检测 | `module.prop` 的 `updateJson` 指向 `update.json`，KernelSU/Magisk 管理器可原生提示并安装新版本；WebUI 设置页「更新」卡片可手动/自动检查（`vtools/update_check.sh` 比较 `versionCode`），显示下载页与更新包链接 |
+| KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 `update.json`（jsDelivr 加速地址）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
 | 只读 A/B 采样器 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
 
@@ -53,15 +53,26 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 
 请在更新前备份现有配置。不要同时运行多个会改写相同 CPUFreq、cpuset 或 I/O 节点的调度工具，除非明确了解冲突关系。
 
-## 模块更新检测（KSU / Magisk / WebUI）
+## 模块更新检测（KernelSU / Magisk）
 
-- **KernelSU / Magisk 原生更新**：`module.prop` 中新增
-  `updateJson=https://raw.githubusercontent.com/QGhostQ555/G_CTS/main/update.json`。
-  管理器读取 `update.json` 的 `versionCode` 与本机比较，发现更高版本时在模块列表显示更新提示，点击即可下载 `zipUrl` 并刷入（与仓库 Release 附件为同一个包）。
-- **WebUI 检查更新**：设置页「更新」卡片显示当前版本（含 `versionCode`）与最新版本；点击「检查更新」调用 `vtools/update_check.sh`（curl/wget/busybox 回退读取 `update.json`，8 秒超时），发现新版本时显示「打开更新下载页」「复制更新包链接」。打开 WebUI 时也会在后台自动检查一次，发现新版本会弹出提示。
-- **更新包流程**：KSU 管理器直接更新，或打开下载页保存 zip 后在 KSU/Magisk 中刷入。安装器会备份旧 `config.ini`（保留最近 3 份）并把旧 `service.log` 归档为 `service.log.old`，重启后生效。
-- **`update.json` 字段**：`version`（显示版本号）、`versionCode`（必须大于本机才会提示更新）、`zipUrl`（更新包地址）、`changelog`（更新说明/Release 页）、`homepage`（项目主页）。维护新版本时同步更新仓库根目录的 `update.json`。
-- **无网络时**：KSU 管理器不显示更新提示；WebUI 检查会返回「无法获取 update.json」，不影响模块运行。
+- **原理**：`module.prop` 中写入 `updateJson=<url>`（本模块为 `https://cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json`）。管理器（KernelSU / KernelSU Next / Magisk / APatch 等支持 `updateJson` 的管理器）读取该 JSON，用其中的 `versionCode` 与本机 `module.prop` 的 `versionCode` 比较：
+  - 远端 `versionCode` 大于本机且 `zipUrl` 非空 → 模块卡片在「卸载」按钮左侧显示「更新」按钮，点击直接下载 `zipUrl` 并安装（与 Release 附件同一个包）；
+  - 否则不显示更新按钮（已是最新或模块被禁用/停用/待移除时管理器也会跳过检查）。
+- **`update.json` 字段**（仓库根目录，随版本更新）：
+  - `version`：显示版本号（如 `v6.1.44-Ghost`）
+  - `versionCode`：整数，必须大于本机才会提示更新（如 `20261085`）
+  - `zipUrl`：更新包下载地址（指向对应 Release 的 zip）
+  - `changelog`：更新说明地址（Release 页）
+  - `homepage`：项目主页
+- **为什么用 jsDelivr**：部分网络环境访问 `raw.githubusercontent.com` 会超时，管理器请求 `updateJson` 只有约 5 秒超时，超时就不会出现更新按钮。`cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json` 在国内通常可直连；若 jsDelivr 不可达，可把 `module.prop` 的 `updateJson` 改为 `https://raw.githubusercontent.com/QGhostQ555/G_CTS/main/update.json`。每次发布新版本后会刷新 jsDelivr 缓存（`purge`）。
+- **看不到「更新」按钮时排查**：
+  1. 已安装模块版本号（`module.prop` 的 `versionCode`）是否低于 `update.json` 的 `versionCode`；
+  2. 模块是否处于启用状态（被禁用/待卸载/待重启更新时管理器不检查）；
+  3. 模块列表下拉刷新一次，或重启管理器；
+  4. 手机能否访问 `updateJson` 地址（浏览器打开看是否返回 JSON）；
+  5. 管理器版本是否支持 `updateJson`（较新的 KernelSU / Magisk 均支持）。
+- **更新安装**：管理器会下载 zip 并调用模块安装器；安装器会备份旧 `config.ini`（保留最近 3 份）、归档旧 `service.log` 为 `service.log.old`，重启后生效。
+- WebUI 不再内置检查更新/下载页功能，更新统一由 KSU/Magisk 管理器处理。
 
 ## WebUI 界面和交互逻辑
 
@@ -72,7 +83,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 调度 | SoC/设备信息、当前模式、四档卡片、各 policy 实时频率与系统允许上限（不再显示模式上限），以及设备能提供的电池和温度信息。 |
 | 调校 | 分为“模式参数”和“全局功能”。模式参数针对选中的档位；全局功能配置跨档位设置。 |
 | 日志 | 查看守护进程日志，提供页面上显示的日志操作。 |
-| 设置 | 外观、配置备份/恢复、恢复默认值、守护进程重启、附加功能开关（屏幕/应用/温度/电量/帧率/采样）、检查更新与关于信息。 |
+| 设置 | 外观、配置备份/恢复、恢复默认值、守护进程重启、附加功能开关（屏幕/应用/温度/电量/帧率/采样）与关于信息。 |
 
 ### 模式选择
 
@@ -330,7 +341,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 |---|---|
 | `README.md` | GitHub 首页入口（中英文项目简介）。 |
 | `README.zh-CN.md` | 本文：中文功能、交互、参数、文件和适配说明。 |
-| `module.prop` | root 模块 ID、名称、版本、版本号、作者、简介与 `updateJson`（KSU/Magisk 更新检测地址）。 |
+| `module.prop` | root 模块 ID、名称、版本、版本号、作者、简介与 `updateJson`（指向 jsDelivr 的 `update.json`，供 KSU/Magisk 显示「更新」按钮）。 |
 | `update.json` | 模块更新清单：`version`、`versionCode`、`zipUrl`、`changelog`、`homepage`。 |
 | `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
 | `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 6 个监听（屏幕/应用/温度/电量/帧率/采样）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
@@ -364,7 +375,6 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `vtools/battery_aware.sh` | 电量感知自动降档：`$SD/battery_aware.conf`；≤20% 切省电、≥25% 或充电恢复；默认开启。 |
 | `vtools/fps_aware.sh` | 帧率感知（FAS-lite）：`$SD/fps_aware.conf`；掉帧时临时抬高前台 uclamp.min，回落后恢复；默认关闭。 |
 | `vtools/telemetry.sh` | 数据采样：`$SD/telemetry.conf`；周期写入 `$SD/telemetry/status.csv`；支持 `sample/status/report`；默认开启。 |
-| `vtools/update_check.sh` | 更新检测：读取 `update.json` 与 `module.prop` 的 `versionCode` 比较，输出 `OK/NEW/ERR` 单行结果，供 WebUI 检查更新使用。 |
 | `vtools/snapshot.sh` | 接管前原始 sysfs 状态快照与还原；支持 `take [--force]` / `restore [--quiet]` / `status`。 |
 | `vtools/legacy_gpu_restore.sh` | 旧版 GPU 原值记录恢复（不依赖旧 `/data/powercfg.sh`；供安装器/卸载脚本回退使用）。 |
 | `vtools/ab_sample.sh` | 只读采集电量、温度、CPU policy 和可用降频计数；不切模式、不写节点。 |

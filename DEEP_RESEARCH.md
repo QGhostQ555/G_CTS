@@ -324,3 +324,14 @@
 | 禁用退避 | 五个监听在 `enabled=false` 时由原轮询间隔（2–10 秒）改为 10 秒退避，仅 1 次 `stat`；WebUI 开关提示改为「约 10 秒内生效」 |
 | 帧率采样间隔 | `fps_aware` 默认 `poll_interval` 2→3 秒（`dumpsys SurfaceFlinger --latency` 是开销最大的采样） |
 | 文档 | README 增加「功耗与待机开销」章节（常驻组件开销表、降耗优化、亮屏侧取舍与建议） |
+
+---
+
+## 14. v6.1.44 实施记录：只保留 KSU 管理器更新按钮
+
+| 项目 | 实施内容 |
+|---|---|
+| KSU 更新原理确认 | 查阅 KernelSU 源码（`Module.kt`、`ModuleRepositoryImpl.kt`）：管理器解析 `module.prop` 的 `updateJson`；`checkUpdate` 在模块启用、未待移除/待更新时请求该 URL（约 5 秒超时），读取 `version`/`versionCode`/`zipUrl`/`changelog`；仅当远端 `versionCode` 大于本机且 `zipUrl` 非空时返回更新信息，模块卡片在「卸载」左侧显示「更新」按钮 |
+| updateJson 地址 | 由 `raw.githubusercontent.com` 改为 jsDelivr `https://cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json`，避免部分网络下 raw 超时导致不显示更新按钮；文档注明可改回 raw |
+| 移除 WebUI 内部更新 | 删除设置页「更新」卡片、检查更新/打开下载页/复制链接按钮、启动自动检查、`api.checkUpdate/openUrl`、`parseUpdate/doCheckUpdate`、demo 对应接口，删除 `vtools/update_check.sh` |
+| 文档 | README 重写「模块更新检测（KernelSU / Magisk）」章节（原理、字段、jsDelivr 原因、排查步骤、更新安装）；功能总览/文件表/设置页描述同步；Release 正文说明更新按钮位置与版本号 |

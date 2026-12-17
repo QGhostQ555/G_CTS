@@ -275,7 +275,7 @@ input,textarea,[contenteditable="true"]{
 .hero .chip.bad{background:var(--error-container);color:var(--on-error-container)}
 
 .mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.mode-card{border-radius:24px;padding:14px 16px;background:var(--surface-container);color:var(--on-surface);min-height:104px;display:flex;flex-direction:column;gap:2px;position:relative;transition:background .3s var(--ease),color .3s,transform .12s var(--ease);overflow:hidden}
+.mode-card{border-radius:24px;padding:14px 16px;background:var(--surface-container);color:var(--on-surface);min-height:96px;display:flex;flex-direction:column;gap:2px;position:relative;transition:background .3s var(--ease),color .3s,transform .12s var(--ease);overflow:hidden}
 
 .mode-card .ic{width:28px;height:28px;color:var(--m-accent);margin-bottom:6px;transition:color .25s var(--ease)}
 .mode-card .n{font-size:16px;line-height:24px;font-weight:600}

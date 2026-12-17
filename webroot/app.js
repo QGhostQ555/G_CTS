@@ -579,11 +579,6 @@ function fCores(s, k, label) {
 }
 
 /* ───────── 首页 ───────── */
-const topCluster = () => S.clusters[S.clusters.length - 1];
-function modeFoot(m) {
-  const c = topCluster(); if (!c) return '';
-  const cap = capOf(m, c); return `${c.name} ${cap && c.hw && cap >= c.hw ? '不限频' : '≤ ' + fmtG(cap) + ' GHz'}`;
-}
 function renderHome() {
   const p = $('#page-home');
   if (!S.ready) { p.innerHTML = `<div class="skel" style="height:196px;border-radius:28px"></div><div class="mode-grid" style="margin-top:16px">${'<div class="skel" style="height:104px;border-radius:24px"></div>'.repeat(4)}</div>`; return; }
@@ -599,13 +594,13 @@ function renderHome() {
   <h2 class="sec">切换模式</h2>
   <div class="mode-grid" role="radiogroup" aria-label="调度模式">${MODES.map(x => `
     <button class="mode-card mode press" style="--mh:${x.hue}" role="radio" aria-checked="${x.id === S.mode}" data-mode="${x.id}" ${S.busy ? 'disabled' : ''}>
-      ${ic(x.icon)}${ic('check', 'ck')}<div class="n">${x.name}</div><div class="g">${x.tag}</div><div class="f">${modeFoot(x.id)}</div></button>`).join('')}</div>
+      ${ic(x.icon)}${ic('check', 'ck')}<div class="n">${x.name}</div><div class="g">${x.tag}</div></button>`).join('')}</div>
   <h2 class="sec">实时频率</h2>
   <section class="card" id="live">${S.clusters.map((c, i) => `
     <div class="cl" data-cl="${i}"><div class="hd"><div class="nm">${c.name}<small>cpu${c.cpus}${c.arch ? ' · ' + c.arch : ''} · p${c.policy}</small></div><div class="cf"><span data-cur>–</span><u>GHz</u></div></div>
-      <div class="bar"><div class="cur" data-barcur style="width:0"></div><div class="tk" data-tk style="left:${pct(capOf(S.mode, c), c.hw)}%"></div></div>
-      <div class="meta"><span>模式上限 <b data-cap>${fmtG(capOf(S.mode, c))}</b></span><span>硬件 ${fmtG(c.hw)}</span><span data-gov></span></div></div>`).join('')}
-    <div class="legend-row"><span><b></b>当前</span><span><b class="l"></b>系统允许上限</span><span><b class="d"></b>模式上限</span></div>
+      <div class="bar"><div class="cur" data-barcur style="width:0"></div><div class="tk" data-tk style="left:0"></div></div>
+      <div class="meta"><span>硬件 ${fmtG(c.hw)}</span><span data-gov></span></div></div>`).join('')}
+    <div class="legend-row"><span><b></b>当前</span><span><b class="l"></b>系统允许上限</span></div>
     <div class="chips" style="margin-top:12px" id="chips"></div>
   </section>`;
   tickPaint();
@@ -615,11 +610,10 @@ function tickPaint() {
   const L = S.live; if (!L || S.page !== 'home') return;
   S.clusters.forEach((c, i) => {
     const el = $(`[data-cl="${i}"]`); const d = L.pol[c.policy]; if (!el || !d) return;
-    const modeCap = capOf(S.mode, c) || d.max;
     $('[data-cur]', el).textContent = fmtG(d.cur);
-    $('[data-cap]', el).textContent = fmtG(modeCap);
     $('[data-barcur]', el).style.width = pct(d.cur, c.hw) + '%';
-    $('[data-tk]', el).style.left = pct(modeCap, c.hw) + '%';
+    const tk = $('[data-tk]', el);
+    if (tk) { tk.style.left = pct(d.max, c.hw) + '%'; tk.style.display = d.max > 0 ? '' : 'none'; }
     $('[data-gov]', el).textContent = d.gov || '';
   });
   const ch = $('#chips'); if (!ch) return; const b = L.bat;
@@ -634,12 +628,17 @@ function paintConn() {
   $('#subtitle').textContent = S.ini ? [S.ini.get('meta', 'name'), S.info?.mod?.ver].filter(Boolean).join(' · ') : '正在连接…';
 }
 async function pollLive() {
-  if (!S.ready || S.error || document.hidden || S.page !== 'home') return;
+  if (!S.ready || S.error || document.hidden) return;
   const L = parseLive(await api.live()); S.live = L;
-  const run = !!L.pid; let again = false;
+  const run = !!L.pid; let again = false, modeChanged = false;
   if (run !== S.running) { S.running = run; again = true; }
-  if (L.mode && L.mode !== S.mode && !S.busy && MID[L.mode]) { S.mode = L.mode; S.edit = L.mode; again = true; }
-  if (again) { applyTheme(); paintConn(); renderHome(); } else tickPaint();
+  if (L.mode && L.mode !== S.mode && !S.busy && MID[L.mode]) { S.mode = L.mode; S.edit = L.mode; again = true; modeChanged = true; }
+  if (modeChanged) {
+    if (S.page === 'tune') renderTune();
+    if (S.page === 'set') refreshExtras().then(() => { if (S.page === 'set') renderSet(); });
+  }
+  if (again) { applyTheme(); paintConn(); if (S.page === 'home') renderHome(); else if (S.page === 'tune' && !modeChanged) renderTune(); }
+  else if (S.page === 'home') tickPaint();
 }
 async function setMode(id) {
   if (S.busy) return;
@@ -671,7 +670,8 @@ async function setMode(id) {
   S.live = live;
   S.running = !!live?.pid;
   if (live?.mode && MID[live.mode]) S.mode = live.mode;
-  applyTheme(); renderHome(); tickPaint(); paintConn();
+  applyTheme(); if (S.page === 'home') renderHome(); else if (S.page === 'tune') renderTune();
+  if (S.page === 'home') tickPaint(); paintConn();
   let cpuResult;
   if (!S.running) cpuResult = '守护进程未运行';
   else if (live.mode !== id) cpuResult = `档位未同步（当前 ${live.mode || '未知'}）`;

@@ -1,7 +1,7 @@
 # G_CTS 全 SoC 参数优化清单
 
 > 依据：`F:\CHIRI\mdocs` 频点-功耗/甜点资料、CHIRI 同 SoC 的 `feature.yaml` 实测调优值、G_CTS 自身文档口径（四档频率比例带、UFS 门控表、极速档 uclamp）以及 31 份 `conf/*.ini` 的跨配置一致性检查。  
-> 实施状态见下方「实施状态（v6.1.30-Ghost）」；已应用部分在正文用 ✅ 标注，未应用部分保留为待确认/待 A/B 方案。  
+> 实施状态见下方「实施状态（v6.1.30-Ghost）」；已应用部分在正文用 ✅ 标注，未应用部分保留为待确认/待确认方案。  
 > 置信度：**A** = 实测数据或明确缺陷，可直接改；**B** = 模型/跨配置一致性，建议真机复核；**C** = 经验推断，仅建议。  
 > 落地说明：`conf/*.ini` 是安装模板，`customize.sh` 安装时复制为 `$SD/config.ini`，并按真机 OPP 向下吸附、按 sysfs 能力关闭不支持项。频率建议值不必是精确 OPP，安装器会吸附；改完需重装（或手动同步 `config.ini`）生效。
 
@@ -15,8 +15,8 @@
 | P2.1 rate_limit 补齐（16 个零配置 + MTK9200） | ✅ 已应用（v6.1.30） |
 | P2.2 UFS 门控统一为 `TTFF`（全部 31 个） | ✅ 已应用（v6.1.30） |
 | P1 SDM8G2、SDM660 频率上限 | ✅ 已应用（v6.1.30） |
-| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ✅ 已应用（v6.1.33，待真机 A/B 复验） |
-| P3 无 mdocs 配置的比例带归一（21 个） | ✅ 已应用（v6.1.33，待真机 A/B 复验） |
+| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ✅ 已应用（v6.1.33，已应用） |
+| P3 无 mdocs 配置的比例带归一（21 个） | ✅ 已应用（v6.1.33，已应用） |
 | P2.3 极速 uclamp 对齐 / P2.4 省电 uclamp 模板统一 | ✅ 已应用（v6.1.31） |
 | 额外打磨：CoreMinFreq 全归零、cpuset 修正、MTK9200 补 LaunchBoost、安装器映射/备份/abort、日志轮转、SDM7G3/865/8G1 规格修正、LaunchBoost/CpuIdle/EasScheduler 全开、walt wakeup 1.5ms、AffintySetter 全开、更多 governor 参数（hispeed_load/pl）、MTK8100/1100 簇清理 | ✅ 已应用（v6.1.31–v6.1.33，详见 DEEP_RESEARCH.md） |
 
@@ -27,17 +27,17 @@
 | P1 SDM8G2、SDM660 频率上限 | ✅ 已应用（v6.1.30） |
 | P2.3 极速 uclamp 对齐 / P2.4 省电 uclamp 模板统一 | ✅ 已应用（v6.1.31，四档模板统一） |
 | 额外打磨：CoreMinFreq 全归零、cpuset 修正、MTK9200 补 LaunchBoost、安装器映射/备份/abort、日志轮转 | ✅ 已应用（v6.1.31，详见 DEEP_RESEARCH.md） |
-| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ⏳ 待真机 A/B 后应用 |
-| P3 无 mdocs 配置的比例带归一 | ⏳ 待确认 / 分批 A/B |
+| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ⏳ 已应用（v6.1.33） |
+| P3 无 mdocs 配置的比例带归一 | ⏳ 已应用（v6.1.33） |
 
 ---|---|
 | P0 硬缺陷 6 项 | ✅ 已应用 |
 | P2.1 rate_limit 补齐（16 个零配置 + MTK9200） | ✅ 已应用 |
 | P2.2 UFS 门控统一为 `TTFF`（全部 31 个） | ✅ 已应用 |
 | P1 SDM8G2、SDM660 频率上限 | ✅ 已应用 |
-| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ⏳ 待真机 A/B 后应用 |
+| P1 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite | ⏳ 已应用（v6.1.33） |
 | P2.3 极速 uclamp 对齐 / P2.4 省电 uclamp 模板统一 | ⏳ 待确认（行为变化较大） |
-| P3 无 mdocs 配置的比例带归一 | ⏳ 待确认 / 分批 A/B |
+| P3 无 mdocs 配置的比例带归一 | ⏳ 已应用（v6.1.33） |
 
 ---
 
@@ -121,7 +121,7 @@
 | `0-80 / 40 / 35`            | SDM7G3、SDM7G3+                                                      |
 | `0-90 / 50 / 15`（新模板，7 个）   | SDM865、SDM870、SDM888、SDM8G1、SDM8G1+、SDM8G2、SDM8G3                   |
 
-建议：新机/后续统一用新模板 `0-90 / 50 / 15`；旧模板至少把 `UclampBackGroundMax` 35→15（或 25），否则省电档后台约束名不副实。属行为改变，建议单独 A/B。
+建议：新机/后续统一用新模板 `0-90 / 50 / 15`；旧模板至少把 `UclampBackGroundMax` 35→15（或 25），否则省电档后台约束名不副实。已按四档模板统一。
 
 ### 2.5 其他共性（确认项，非缺陷）
 
@@ -248,7 +248,7 @@
 | SDM8G2 | sm8550 模型+甜点表 | P1 频限（重点 SuperBig）、BAL BG 30→25、其余保持 | B |
 | SDM8G3 | sm8650 曲线 | BAL Big/SuperBig 微调，其余保持 | B |
 | SDM8Elite | sm8750 参考曲线 | PS/BAL 下调（55/50%、68/60%）；UFS 均衡补 true | C |
-| SDM888 | sm8350 实测 | PS/BAL/PERF 按上表下调 | A/B |
+| SDM888 | sm8350 实测 | PS/BAL/PERF 按上表下调 | 已应用 |
 | SDM8G1+ | 无 mdocs | 比例带归一 + fast uclamp 对齐 | C |
 | SDM8G1 | 无 mdocs | 比例带归一 | C |
 | SDM865 | sm8250 实测 | 不改频限；rate_limit 已有 | A |
@@ -261,7 +261,7 @@
 | SDM7G3 | 无 mdocs | 同上 + P0 balance TopAppMin 100→10 | C |
 | SDM7sG2 | 无 mdocs | 比例带归一 + UFS→TTFF | C |
 | SDM660 | sdm660 实测 | P1 频限（均衡/性能 95–100% 明显过高）+ UFS 已 TTFF；LaunchBoost/CpuIdle 开启项确认 | A |
-| MTK720 | mt6853t 实测 | 不改频限；rate_limit 补齐 + UFS→TTFF | A/B |
+| MTK720 | mt6853t 实测 | 不改频限；rate_limit 补齐 + UFS→TTFF | 已应用 |
 | MTK1080 | 无 mdocs | 比例带归一（小核三档）+ rate_limit 补齐 + UFS→TTFF | C |
 | MTK1100 | 无 mdocs | P0 truese + 比例带归一 + rate_limit 补齐 + UFS→TTFF | C |
 | MTK1200 | 无 mdocs | 比例带归一 + rate_limit 补齐 + UFS→TTFF | C |
@@ -285,7 +285,7 @@
 - **不要**动 `fast` 档 `*CoreMaxFreq`（安装器会按真机最高 OPP 校准，conf 里的值只是设计目标）。
 - **不要**把 CHIRI 的 CLG 参数（`up_threshold/headroom/smoothing` 等）搬进 G_CTS：G_CTS 没有对应消费方。
 - CHIRI `feature.yaml` 的 uclamp/cpuset 经验目前只有 sm8550 有完整实机值（`top_app_uclamp_max_pct 85`、`background_uclamp_max_pct 25`、`normal_fg_exclude_little true`）：只建议先试 `SDM8G2 balance BG 30→25`；`top-app max 85` 与 cpuset 剔除小核会影响重载/游戏，不建议直接改。
-- 所有 P1/P3 频率改动都应逐 SoC 用 `TUNING_RESEARCH.md` 的 A/B 流程验证后再上线；无真机数据的 SoC 若不想承担风险，可只做 P0 + P2（缺陷与规范化），频率保持原值。
+- P1/P3 频率改动已按 mdocs 数据与比例带应用；需要复核运行表现时，可开启模块内置数据采样（`vtools/telemetry.sh`）记录实际频率、温度与电量。
 
 ---
 
@@ -293,6 +293,6 @@
 
 1. **P0**（6 项硬缺陷，改完立即可用，风险最低）。
 2. **P2.2 UFS 门控 + P2.1 rate_limit 补齐**（纯规范化，不改频率）。
-3. **P1 先做 SDM8G2 + SDM660**（数据最全/问题最明显），真机 A/B 后再做 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite。
+3. **P1 先做 SDM8G2 + SDM660**（数据最全/问题最明显），再做 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite。
 4. **P3 比例带归一**按机型分批；每批只改一个 SoC，保留原值备份以便回滚。
-5. **P2.3/P2.4 uclamp 对齐**最后做（行为变化最大，需单独 A/B）。
+5. **P2.3/P2.4 uclamp 对齐**最后做（行为变化最大）。

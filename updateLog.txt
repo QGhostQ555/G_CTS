@@ -1,3 +1,10 @@
+v6.1.41-Ghost
+- 新增「数据采样」（vtools/telemetry.sh，默认开启）：每 60 秒写入 $SD/telemetry/status.csv（time/epoch/mode/capacity/battery_temp/status/p0..p7/top_uclamp_min/top_uclamp_max/fps/jank，pN 为 当前频率/上限/调速器）；超 512KB 轮转为 status.csv.1；支持 sample / status / report（按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率）；配置 $SD/telemetry.conf；接入 service.sh/restart.sh/uninstall.sh 与 WebUI 设置页开关/状态。
+- 清理 demo 演示 INI：移除 DisableQcomGpu、AdjQcomBus_dcvs 等 GPU 遗留键，演示配置同步为当前 SDM8G2 参数（v6.1.40 模板）。
+- module.prop 描述更新：补充息屏自动省电、接管前快照还原、按应用切档、温度/电量/帧率守护与数据采样。
+- GitHub 展示调整：README.md 改为完整中文为主、英文放入 <details> 折叠块；仓库 About 描述更新为完整中文；Release 正文保持中文完整显示、英文折叠。
+- 移除真机 A/B 验证相关内容：删除 TUNING_RESEARCH.md，清理各文档中的 A/B 验证引用与「待真机 A/B 验证/复验」字样，改为指向内置数据采样。
+
 v6.1.40-Ghost
 - 参数分机型落地：uclamp 按 S/A/B 三级（S：均衡 20-100/55/25、性能 30-100/75/35，SDM8G2 保持 25/35/80；A：15-100/55/25、25-100/70/35；B 保持原模板）；LaunchBoost 时长 S 1000ms/A 1200ms/B 1500ms，UclampTopAppBoostMin S 25/其余 20；hispeed_load walt 92/86/76/66、schedutil 95/90/80/70。
 - 规范化：CoreAllocation.sparePlan 统一 false；SDM8G2 rate_limit 特例归一（均衡 500/3000、性能 0/6000、极速 0/12000）；MTK720 性能 Small 2000000→1840000、SDM750G 性能 Medium 1747200→1660000。复核 function 7 开关全 true、EasSchedulerValue 统一 1500000/32。

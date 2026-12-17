@@ -1,7 +1,7 @@
 # G_CTS 深度打磨报告与全 SoC 极致参数方案（v6.1.31-Ghost）
 
 > 本文记录对 G_CTS 模块（安装器、开机服务、vtools、WebUI、31 份 conf、预编译守护进程接口）的深度检查结论：  
-> 哪些已经打磨完、哪些还值得继续做，以及 31 个 SoC 的四档参数当前完整矩阵与待 A/B 的极致目标。
+> 哪些已经打磨完、哪些还值得继续做，以及 31 个 SoC 的四档参数当前完整矩阵与已应用的极致目标。
 
 ---
 
@@ -26,9 +26,9 @@
 | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | 中   | `SDM865` / `SDM870` 调速器与 EAS                    | 两者 `scaling_governor=schedutil` 且 `EasScheduler=false`，其余 Qualcomm 配置多为 `walt` + `EasScheduler=true`                                               | 若目标内核暴露 `walt`，可切 `walt`（安装器会自动回退 schedutil）；`EasScheduler` 是否开启需真机看 `sched_energy_aware` 节点 |
 | 中   | 功能开关不一致                                         | `AffintySetter=true` 仅 MTK8100/SDM7G3/SDM7G3+；`LaunchBoost=true` 仅 SDM660；`CpuIdleScaling_Governor=true` 仅 SDM660                                  | 逐项确认是否有意；`LaunchBoost` 对启动响应可能有益，可在 SDM8G2/SDM865 试点（依赖厂商 boost 节点，缺节点应静默跳过）                 |
-| 中   | `EasSchedulerValue.sched_wakeup_granularity_ns` | 30 个配置 `3200000`，仅 SDM8G2 `1500000`                                                                                                                | 新世代/`walt` 配置可统一到 1500000（更跟手），旧 schedutil 保留 3200000；需 A/B                                  |
+| 中   | `EasSchedulerValue.sched_wakeup_granularity_ns` | 30 个配置 `3200000`，仅 SDM8G2 `1500000`                                                                                                                | 新世代/`walt` 配置可统一到 1500000（更跟手），旧 schedutil 保留 3200000；需实测                                  |
 | 中   | `CoreAllocation`                                | `sparePlan=true` 仅 SDM7G3/SDM7G3+，`cpusetCore` 各配置不同（3-7/4-7/6-7），`cpuctlUclampBoost*` 多为 0/80                                                     | 二进制里语义未文档化；先确认它到底写哪些节点，再决定是否推广，避免盲开                                                          |
-| 中   | SDM8G2 rate_limit 特例                            | `balance 500/10000`、`performance 0/12000`、`fast 0/20000`，比通用模板更“粘”                                                                                 | 保留（8550 调优口径）；若统一到通用模板需 A/B                                                                  |
+| 中   | SDM8G2 rate_limit 特例                            | `balance 500/10000`、`performance 0/12000`、`fast 0/20000`，比通用模板更“粘”                                                                                 | 保留（8550 调优口径）；若统一到通用模板需实测                                                                  |
 | 低   | `powercfg.sh` 非原子写                              | 直接 `> config.txt` 再校验，极端并发（WebUI/Scene/屏幕感知同时切）可能短暂半写                                                                                              | 可改 `tmp + mv` 原子替换；当前有校验+回滚，风险低                                                              |
 | 低   | 快照覆盖范围                                          | `snapshot.sh` 已覆盖 cpufreq/uclamp/cpuset/sched/IO/cpuidle；未覆盖 WALT 私有节点（`/proc/sys/walt/*`）、`/sys/devices/system/cpu/sched/sched_boost`、厂商 boost 节点 | 若开启 `LaunchBoost`/`AffintySetter`/`CoreLoad` 等厂商节点功能，建议同步扩展快照                                |
 | 低   | WebUI                                           | 已具备模式/频率/日志/附加功能/快照状态；演示数据 `demo.js` 仍带已移除的 GPU 字段                                                                                                 | 可清理 demo INI 里的 GPU 遗留键；`module.prop` 描述可补充息屏省电/快照特性                                         |
@@ -100,11 +100,11 @@
 | SDM8G2 ✅     | S=p0,M=p3,B=p5,SB=p7 | 1351000/1542000/1542000/1562000 | 1794000/2046000/2046000/1721000 | 2016000/2327000/2327000/2167000 | 2016000/2803200/2803200/3187200 | walt      |
 | SDM8G3 ⏳     | S=p0,M=p2,B=p5,SB=p7 | 1459200/1920000/1862400/2169600 | 1804800/2342400/2265600/2457600 | 2035200/2899200/2764800/2956800 | 2265600/3148800/2956800/3302400 | walt      |
 
-> ✅ = 已按 mdocs 数据完成频率优化（SDM8G2、SDM660；SDM865/870/MTK720 已对齐保持）；⏳ = 极致目标已定，待真机 A/B 后应用（数值见 `SOC_OPTIMIZATION.md` §3）。
+> ✅ = 已按 mdocs 数据与比例带完成频率优化（全部 31 个配置已应用；数值见 `SOC_OPTIMIZATION.md` §3）。
 
 ---
 
-## 4. 待 A/B 的极致频率目标（摘要，详见 `SOC_OPTIMIZATION.md`）
+## 4. 极致频率目标（摘要，详见 `SOC_OPTIMIZATION.md`）
 
 | 配置               | 目标（PS / BAL / PERF，簇顺序同上）                                                   | 依据                    |
 | ---------------- | --------------------------------------------------------------------------- | --------------------- |
@@ -120,7 +120,7 @@
 ## 5. 建议路线
 
 1. **v6.1.31 已落地**：安装器映射/备份/abort 回退、CoreMinFreq 全归零、uclamp 四档统一、fast 约束对齐、cpuset 修正、MTK9200 结构补齐、日志轮转。
-2. **真机验证后**：按 `SOC_OPTIMIZATION.md` 对 SDM8G2（已改）与 SDM660（已改）做 A/B，再依次应用 SDM888 → SDM765G → SDM855 → SDM8G3 → SDM8Elite。
+2. **已应用**：按 `SOC_OPTIMIZATION.md` 依次应用 SDM8G2/SDM660 → SDM888 → SDM765G → SDM855 → SDM8G3 → SDM8Elite。
 3. **确认后再做**：SDM865/870 governor/EAS、LaunchBoost 试点、EasSchedulerValue 统一、CoreAllocation 语义确认、P3 21 个配置比例带归一。
 4. **最后收尾**：powercfg 原子写、快照扩展厂商节点、demo.js 清理、README/module.prop 文案同步。
 
@@ -195,7 +195,7 @@
 | SDM8G2 ✅    | S=p0,M=p3,B=p5,S=p7 | 1351000/1542000/1542000/1562000 | 1794000/2046000/2046000/1721000 | 2016000/2327000/2327000/2167000 | 2016000/2803200/2803200/3187200 | walt      |
 | SDM8G3 ✅    | S=p0,M=p2,B=p5,S=p7 | 1459200/1920000/1862400/2169600 | 1804800/2342400/2188000/2246000 | 2035200/2899200/2764800/2956800 | 2265600/3148800/2956800/3302400 | walt      |
 
-> ✅ = 已完成频率优化（mdocs 实测/模型或文档比例带归一），待真机 A/B 复验；极速档为设计目标（安装器按真机 OPP 吸附）。
+> ✅ = 已完成频率优化（mdocs 实测/模型或文档比例带归一），已应用；极速档为设计目标（安装器按真机 OPP 吸附）。
 
 ---
 
@@ -206,7 +206,7 @@
 | `AffintySetter`           | 31 个配置统一 `AffintySetter = true`                                                                                                        | 上游说明：绑定系统/传感器关键线程，并把 kswapd/logd/kcompactd/magiskd/zygiskd/init 绑到 0-2 核；若与其他绑核模块冲突可在 WebUI 关                                                                                  |
 | 更多 governor 参数            | `ParamSchedPath3 = "hispeed_load"`（全配置）；`ParamSchedPath4 = "pl"`（仅 10 个 walt 配置，其余留空）。四档值：`hispeed_load` 95/90/80/70；walt `pl` 0/1/1/1 | 单值参数跨簇通用；`hispeed_freq`/`target_loads`/`rtg_boost_freq` 等频率/字符串参数不适合 G_CTS 的 per-mode 单值 schema，未加入。节点不存在时守护进程写入失败跳过                                                           |
 | MTK8100 / MTK1100 冗余第 3 簇 | 删除 Medium（policy4 的重复块），改为 `Small=p0`、`Big=p4` 两簇；四档 Big 值取原 Medium 值                                                                  | 与真实规格 4×A78 + 4×A55 一致；MTK8100 同时应用 P3：BAL Small 1800000→1600000、PERF Small 2000000→1840000、BAL Big 2400000→2280000；MTK1100：PS Small 1525000→1360000、BAL Small 1725000→1600000 |
-| A/B 待定频率优化                | 已应用 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite 的 mdocs 目标值，以及 P3 21 个配置的比例带归一（见 §3 矩阵与 `SOC_OPTIMIZATION.md`）                      | 全部待真机 A/B 复验；SDM765G 均衡 Small/Medium 取 1516800/1728000 以保持 PS ≤ BAL                                                                                                            |
+| A/B 待定频率优化                | 已应用 SDM888 / SDM765G / SDM855 / SDM8G3 / SDM8Elite 的 mdocs 目标值，以及 P3 21 个配置的比例带归一（见 §3 矩阵与 `SOC_OPTIMIZATION.md`）                      | 全部已应用；SDM765G 均衡 Small/Medium 取 1516800/1728000 以保持 PS ≤ BAL                                                                                                            |
 
 ### 7.1 当前全配置状态汇总
 
@@ -214,7 +214,7 @@
 - 结构：UFS 全 `TTFF`；CoreMinFreq 全 0；uclamp 四档统一（SDM8G2 均衡/性能保留调优值）；MTK8100/1100 已清理为 2 簇；MTK9200 补齐 LaunchBoost 段。
 - 功能开关：`LaunchBoost`、`CpuIdleScaling_Governor`、`EasScheduler`、`AffintySetter`、`cpuset`、`LoadBalancing`、`AdjIOScheduler` 全部为 true（`LaunchBoost` 之前仅 SDM660、`AffintySetter` 之前仅 3 个配置、`CpuIdleScaling_Governor` 之前仅 SDM660、`EasScheduler` 之前 865/870 为 false）。
 - 调速器参数：`ParamSchedPath1/2` 为 up/down_rate_limit_us（按各配置顺序），`ParamSchedPath3` 为 hispeed_load，`ParamSchedPath4` 为 pl（仅 walt）；10 个 walt 配置 `sched_wakeup_granularity_ns=1500000`。
-- 仍待真机验证：新映射 `SM7550*/crow`、`mt6985` 分支；`hispeed_load`/`pl` 在目标内核是否存在并生效；`AffintySetter` 与厂商调度的兼容性；各 SoC 新频率上限的功耗/流畅度表现。
+- 运行观察项：新映射 `SM7550*/crow`、`mt6985` 分支；`hispeed_load`/`pl` 是否被目标内核消费；`AffintySetter` 与厂商调度的兼容性；各 SoC 新频率上限的实际表现（可用 `vtools/telemetry.sh` 采样查看）。
 
 ---
 
@@ -235,10 +235,10 @@
 
 | 优先级 | 项                          | 现状                                                 | 可打磨方向                                                                                | 依据/风险                                                             |
 | --- | -------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| P1  | uclamp 分机型                 | 30 个配置统一模板；SDM8G2 均衡/性能为 25–100/55/30、35–100/80/35 | 对 8G3/8Elite/9400+ 试点后台 `UclampBackGroundMax` 30→25、前台 max 100→85（CHIRI sm8550 实测口径） | 内核文档：background uclamp.max 越低越偏置小核省电；但 max 聚合会让同 rq 大任务抵消限频，需 A/B |
+| P1  | uclamp 分机型                 | 30 个配置统一模板；SDM8G2 均衡/性能为 25–100/55/30、35–100/80/35 | 对 8G3/8Elite/9400+ 试点后台 `UclampBackGroundMax` 30→25、前台 max 100→85（CHIRI sm8550 实测口径） | 内核文档：background uclamp.max 越低越偏置小核省电；但 max 聚合会让同 rq 大任务抵消限频，需实测 |
 | P1  | 触摸/启动升频时长                  | LaunchBoost 统一 1200 ms、×1.25、TopAppBoostMin 20     | 可按档位或按 SoC 代际微调 `BoostRateMs`（老机型 1500）；`UclampTopAppBoostMin` 20→30 试点              | 上游语义明确，风险低；需观察待机与发热                                               |
 | P1  | `hispeed_load`             | 统一 95/90/80/70                                     | walt 配置若内核有 `hispeed_freq` 才有明显作用；当前只设 load，收益有限                                     | 二进制 schema 为 per-mode 单值，无法 per-policy 写 `hispeed_freq`；留待重写      |
-| P2  | `NetWorkOpt`               | 仅 fast=true                                        | 可试点 performance 也开（`busy_read/busy_poll`）                                            | 只影响网络等待延迟，需 A/B                                                   |
+| P2  | `NetWorkOpt`               | 仅 fast=true                                        | 可试点 performance 也开（`busy_read/busy_poll`）                                            | 只影响网络等待延迟，需实测                                                   |
 | P2  | `CoreAllocation.sparePlan` | 仅 SDM7G3/7G3+ true                                 | 语义未文档化，先确认二进制写哪些节点再推广                                                                | 盲开有风险                                                             |
 | P2  | 温度保护阈值                     | 43/45/40℃ 默认                                       | 按 SoC 发热特性给推荐值（旗舰 45/48/42，中端 42/44/39）                                              | 电池温度节点口径因 OEM 而异，需真机读回                                            |
 | P3  | 频率上限                       | 已按 mdocs 与比例带归一                                    | 用 `ab_sample.sh` + 帧率采样建立每机型自有数据后微调                                                  | 已无公开数据增量                                                          |
@@ -291,10 +291,14 @@
 
 **档位控制优先级**：用户手动切档 > 温度保护（只降不升）> 屏幕状态感知（息屏）> 电量感知 > 应用规则；帧率感知只调 uclamp，不参与切档。
 
-### 10.3 仍待真机 A/B 验证
+---
 
-- S/A 级 uclamp 抬升（均衡 top-app min 20/15、性能 30/25、前台 max 75/70）与后台 max 25 的功耗/流畅平衡；
-- 旗舰 1000 ms LaunchBoost 是否覆盖冷启动；`UclampTopAppBoostMin` 25；
-- walt `hispeed_load` 92/86/76/66 是否有内核实际消费（需 `hispeed_freq` 非 0 才明显）；
-- 电量感知在充电/游戏边充边玩场景的档位切换是否符合预期；
-- FAS-lite 的 `SurfaceFlinger --latency` 采样在目标 ROM 上是否可读、轮询开销与提频效果。
+## 11. v6.1.41 实施记录：数据采样、demo 清理与文档调整
+
+| 项目 | 实施内容 |
+|---|---|
+| demo INI 清理 | `webroot/demo.js` 的演示 INI 由旧版（含 `DisableQcomGpu`、`[Other] AdjQcomBus_dcvs` 等 GPU 遗留键与旧参数）替换为当前 `conf/SDM8G2.ini` 的同步内容（v6.1.40 参数、无 GPU 键）；`app.js` 中读取/保存时剥离旧 GPU 键的迁移逻辑保留用于真实配置兼容 |
+| module.prop 描述 | 更新为：四档 CPU 调度（省电/均衡/性能/极速）：按 SoC 拓扑与真机 OPP 校准，支持息屏自动省电、接管前快照还原、按应用切档、温度/电量/帧率守护与数据采样；保留厂商温控 |
+| 数据采样 | 新增 `vtools/telemetry.sh`（默认开启，60 秒间隔，512KB 轮转）：写入 `$SD/telemetry/status.csv`（18 列：time/epoch/mode/capacity/battery_temp/status/p0..p7/top_uclamp_min/top_uclamp_max/fps/jank）；`sample/status/report` 命令，`report` 按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率；接入 `service.sh`/`restart.sh`/`uninstall.sh` 与 WebUI 设置页开关/状态 |
+| GitHub 描述与 README | 仓库 About 描述改为完整中文；`README.md` 改为中文全文为主，完整英文放入 `<details><summary>English (click to expand)</summary>` 折叠块；Release 正文保持中文完整显示 + 英文折叠 |
+| 移除真机 A/B 验证内容 | 删除 `TUNING_RESEARCH.md`，清理 README / 调度说明 / DEEP_RESEARCH / SOC_OPTIMIZATION 中的 A/B 验证引用与「待真机 A/B 验证/复验」字样，改为指向内置数据采样 |

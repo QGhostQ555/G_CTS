@@ -302,7 +302,24 @@ FPP=$(cat "$SD/fps_aware.pid" 2>/dev/null)
 FAL=0
 case "$FPP" in ''|*[!0-9]*) ;; *) kill -0 "$FPP" 2>/dev/null && FAL=1 ;; esac
 FST=$(cat "$SD/fps_aware.state" 2>/dev/null | tr -d '\\r')
-echo "FP|$FP|$FAL|$(printf '%s' "$FST" | cut -d'|' -f1)|$(printf '%s' "$FST" | cut -d'|' -f5)|$(printf '%s' "$FST" | cut -d'|' -f6)"`, 8000);
+echo "FP|$FP|$FAL|$(printf '%s' "$FST" | cut -d'|' -f1)|$(printf '%s' "$FST" | cut -d'|' -f5)|$(printf '%s' "$FST" | cut -d'|' -f6)"
+TM=1
+if [ -r "$SD/telemetry.conf" ]; then
+  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/telemetry.conf" | tr -d ' "\\r' | head -n1)
+  case "$V" in false|FALSE|False|0|off|no) TM=0 ;; esac
+fi
+TMP=$(cat "$SD/telemetry.pid" 2>/dev/null)
+TML=0
+case "$TMP" in ''|*[!0-9]*) ;; *) kill -0 "$TMP" 2>/dev/null && TML=1 ;; esac
+TCSV="$SD/telemetry/status.csv"
+if [ -s "$TCSV" ]; then
+  TCN=$(($(wc -l < "$TCSV" 2>/dev/null | tr -d ' ') - 1)); [ "$TCN" -lt 0 ] && TCN=0
+  TSZ=$(wc -c < "$TCSV" 2>/dev/null | tr -d ' ')
+  TLST=$(tail -n 1 "$TCSV" 2>/dev/null | cut -d',' -f1 | tr -d '"')
+else
+  TCN=0; TSZ=0; TLST=""
+fi
+echo "TM|$TM|$TML|$TCN|$TSZ|$TLST"`, 8000);
     return r.stdout;
   },
   async setScreenAware(on) {
@@ -353,6 +370,18 @@ CONF="$SD/fps_aware.conf"
 mkdir -p "$SD"
 if [ ! -f "$CONF" ]; then
   printf '%s\\n' '# G_CTS 帧率感知（FAS-lite，默认关闭，可在 WebUI 设置页开启）' "enabled=${v}" 'poll_interval=2' 'jank_enter=0.15' 'jank_exit=0.08' 'boost_uclamp=60' 'min_frames=30' > "$CONF"
+else
+  awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+fi`);
+    return r.errno === 0;
+  },
+  async setTelemetry(on) {
+    const v = on ? 'true' : 'false';
+    const r = await sh(`SD=${SD}
+CONF="$SD/telemetry.conf"
+mkdir -p "$SD"
+if [ ! -f "$CONF" ]; then
+  printf '%s\\n' '# G_CTS 数据采样：周期记录档位/频率/电量/温度/帧率，写入 $SD/telemetry/status.csv' "enabled=${v}" 'interval=60' 'max_kb=512' > "$CONF"
 else
   awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 fi`);
@@ -504,7 +533,8 @@ function parseLive(t) {
 function parseExtras(t) {
   const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
     appEnabled: false, appAlive: false, appRules: 0, appPkg: '', appMode: '', tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '',
-    batEnabled: true, batAlive: false, batCap: '', batState: '', fpsEnabled: false, fpsAlive: false, fpsBoost: false, fpsVal: '', fpsJank: '' };
+    batEnabled: true, batAlive: false, batCap: '', batState: '', fpsEnabled: false, fpsAlive: false, fpsBoost: false, fpsVal: '', fpsJank: '',
+    tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '' };
   String(t || '').split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
     if (f[0] === 'SA') {
@@ -539,6 +569,12 @@ function parseExtras(t) {
       o.fpsBoost = f[3] === '1';
       o.fpsVal = (f[4] || '').trim();
       o.fpsJank = (f[5] || '').trim();
+    } else if (f[0] === 'TM') {
+      o.tmEnabled = f[1] === '1';
+      o.tmAlive = f[2] === '1';
+      o.tmCount = +f[3] || 0;
+      o.tmSize = +f[4] || 0;
+      o.tmLast = (f[5] || '').trim();
     }
   });
   return o;
@@ -1028,6 +1064,15 @@ function renderSet() {
     if (ex.fpsVal) fpsBits.push(`最近 ${ex.fpsVal} fps${ex.fpsJank ? ' / 掉帧 ' + ex.fpsJank : ''}`);
   }
   const fpsSub = `采样前台帧间隔，连续掉帧临时抬高前台 uclamp.min，回落后恢复${fpsBits.length ? ' · ' + fpsBits.join(' · ') : ''}；开关立即生效`;
+  const tmOn = ex ? ex.tmEnabled : true;
+  const tmBits = [];
+  if (ex) {
+    tmBits.push(`监听${ex.tmAlive ? '运行中' : '未运行'}`);
+    tmBits.push(`${ex.tmCount} 条样本`);
+    if (ex.tmSize) tmBits.push(`${(ex.tmSize / 1024).toFixed(1)} KB`);
+    if (ex.tmLast) tmBits.push('最近 ' + ex.tmLast.slice(0, 19).replace('T', ' '));
+  }
+  const tmSub = `每 60 秒记录档位/频率/电量/温度/帧率到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关立即生效`;
   p.innerHTML = `
   <h2 class="sec">外观</h2>
   <section class="card"><div class="seg" role="radiogroup">${th.map(([k, n, i]) => `<button class="press ${prefs.theme === k ? 'on' : ''}" data-theme="${k}" role="radio" aria-checked="${prefs.theme === k}">${ic(i)}${n}</button>`).join('')}</div>
@@ -1049,6 +1094,7 @@ function renderSet() {
     <div class="item"><div class="grow"><div class="t">温度保护</div><div class="s">${esc(tgSub)}</div></div><button class="switch" role="switch" aria-checked="${tgOn}" data-act="toggletg" aria-label="温度保护"></button></div>
     <div class="item"><div class="grow"><div class="t">电量感知自动降档</div><div class="s">${esc(batSub)}</div></div><button class="switch" role="switch" aria-checked="${batOn}" data-act="togglebat" aria-label="电量感知自动降档"></button></div>
     <div class="item"><div class="grow"><div class="t">帧率感知（FAS-lite）</div><div class="s">${esc(fpsSub)}</div></div><button class="switch" role="switch" aria-checked="${fpsOn}" data-act="togglefps" aria-label="帧率感知"></button></div>
+    <div class="item"><div class="grow"><div class="t">数据采样</div><div class="s">${esc(tmSub)}</div></div><button class="switch" role="switch" aria-checked="${tmOn}" data-act="toggletm" aria-label="数据采样"></button></div>
     <div class="item"><div class="grow"><div class="t">接管前原始状态快照</div><div class="s">${esc(snapSub)}</div></div></div>
   </section>
   <h2 class="sec">关于</h2>
@@ -1143,6 +1189,13 @@ async function doAct(a, el) {
       if (!ok) return toast('写入 fps_aware.conf 失败');
       await refreshExtras(); rerenderAll();
       return toast(next ? '帧率感知已开启' : '帧率感知已关闭');
+    }
+    case 'toggletm': {
+      const next = !(S.extras ? S.extras.tmEnabled : true);
+      const ok = await api.setTelemetry(next);
+      if (!ok) return toast('写入 telemetry.conf 失败');
+      await refreshExtras(); rerenderAll();
+      return toast(next ? '数据采样已开启' : '数据采样已关闭');
     }
     case 'backup': { const n = await api.backup(); return toast(n ? '已备份：' + n.replace('config.ini.', '') : '备份失败'); }
     case 'restore': {

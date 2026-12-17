@@ -24,9 +24,10 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
 | WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
 | Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档并读取共享状态 |
-| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 5 个监听（屏幕感知/按应用切档/温度保护/电量感知/帧率感知）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
+| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 6 个监听（屏幕感知/按应用切档/温度保护/电量感知/帧率感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
-| 真机 A/B 采样 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
+| 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
+| 只读 A/B 采样器 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
 
 ## 已实测设备
@@ -38,7 +39,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | POCO F6 Pro | Snapdragon 8 Gen 2 | 已实机测试；具体结果会受系统版本、内核和温度策略影响。 |
 | POCO F3 | Snapdragon 870 | 已实机测试。 |
 
-“已实测”仅表示在这些设备上实际运行过模块，不代表所有档位、配置组合、应用工作负载或长期续航都完成了标准化 A/B 测试。测试流程见 [TUNING_RESEARCH.md](./TUNING_RESEARCH.md)。
+“已实测”仅表示在这些设备上实际运行过模块，不代表所有档位、配置组合、应用工作负载或长期续航都有覆盖。需要查看实际运行表现时，可开启模块内置数据采样（`vtools/telemetry.sh`），采样文件位于 `$SD/telemetry/status.csv`。
 
 ## 安装和运行流程
 
@@ -172,7 +173,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 
 > 频率选点依据：SDM8G2/SDM660/SDM8G3/SDM888/SDM765G/SDM855/SDM8Elite 参考 `F://CHIRI//mdocs` 的频点-功耗/甜点数据；其余无 mdocs 数据的配置按文档比例带（省电约 68%、均衡约 80%、性能约 92%）归一；SDM7G3 按真实 7 Gen 3 规格（1×2.63G + 3×2.4G + 4×1.8G）修正。详细分析见 `DEEP_RESEARCH.md` 与 `SOC_OPTIMIZATION.md`。
 
-CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗时共同影响。屏幕、GPU、存储、无线电或系统温控可能主导体验和耗电；降低 CPU 上限不保证整机一定省电，极速也不代表每项任务都更快。比较档位请遵照 [真机 A/B 说明](./TUNING_RESEARCH.md)，每轮只改变一个因素。
+CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗时共同影响。屏幕、GPU、存储、无线电或系统温控可能主导体验和耗电；降低 CPU 上限不保证整机一定省电，极速也不代表每项任务都更快。比较档位时可参考模块内置数据采样（`vtools/telemetry.sh`）记录的实际频率、温度、电量与帧率。
 
 ## 屏幕状态感知与原始状态还原
 
@@ -218,6 +219,15 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - 采样：`dumpsys SurfaceFlinger --list` 找前台图层 → `--latency <layer>` 取帧时间戳，计算 fps 与掉帧比例（帧间隔 >1.5×刷新周期记为掉帧）。
 - 算法：连续 2 次掉帧比例 ≥ `jank_enter` 时把 `/dev/cpuctl/top-app/cpu.uclamp.min` 抬到 `boost_uclamp`（记录原值，若原值已更高则不接管）；持续提频期间若守护进程切档写入新值会更新记录并重新抬高；连续 3 次 ≤ `jank_exit` 恢复原值。只调 uclamp，不切档；息屏/关闭时恢复原值。
 - 状态 `fps_aware.state`（`boosting|bad|good|saved|fps|jank`）、`fps_aware.pid`；日志 `[fps]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/fps_aware.sh status`。
+
+### 数据采样（`vtools/telemetry.sh`）
+
+- 默认开启；配置 `$SD/telemetry.conf`：`enabled=true`、`interval=60`（5–3600 秒）、`max_kb=512`（CSV 超过后轮转为 `status.csv.1`）。
+- 输出 `$SD/telemetry/status.csv`，表头固定 18 列：
+  `time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max,fps,jank`
+  其中 `pN` 为 `当前频率/上限/调速器`（如 `1555200/1785600/walt`），节点不存在留空；`fps/jank` 取自帧率感知最近一次采样（未开启时为空）。
+- 手动命令：`telemetry.sh sample`（立即采样一条）、`telemetry.sh status`（启用/间隔/样本数/文件大小/最后采样）、`telemetry.sh report`（按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率）。
+- WebUI 设置页「附加功能」提供开关与状态（监听、样本数、文件大小、最近采样时间）。
 
 **档位控制优先级**：用户手动切档 > 温度保护（只降不升）> 屏幕状态感知（息屏）> 电量感知 > 应用规则；帧率感知不切档，只在掉帧时临时抬高前台 uclamp.min。各脚本通过状态文件与 `config.txt` 修改时间互相让权。
 
@@ -287,11 +297,10 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `README.zh-CN.md` | 本文：中文功能、交互、参数、文件和适配说明。 |
 | `module.prop` | root 模块 ID、名称、版本、作者及管理器显示简介。 |
 | `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
-| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 5 个监听（屏幕/应用/温度/电量/帧率）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
-| `uninstall.sh` | 停止各监听（屏幕/应用/温度/电量/帧率）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
+| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 6 个监听（屏幕/应用/温度/电量/帧率/采样）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
+| `uninstall.sh` | 停止各监听（屏幕/应用/温度/电量/帧率/采样）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
 | `MW_CpuSpeedController` | 预编译 native 调度守护进程；它负责消费配置并处理运行期调度参数。 |
 | `SUPPORTED_SOC.md` | 配置族覆盖、policy/OPP 校准与 sysfs 能力检测说明。 |
-| `TUNING_RESEARCH.md` | 控制变量的真机 A/B 测试与采样结果解释。 |
 | `调度说明.md` | 中文 SoC 频点目标、四档逻辑、已知问题和内核边界。 |
 | `DEEP_RESEARCH.md` | 深度打磨报告：模块级检查、全 31 SoC 四档参数矩阵、外部资料核查与后续建议。 |
 | `CORE_FUNCTIONS.md` | 核心调度功能深度优化：EAS、cpuset、负载均衡、关键线程绑定、I/O 调度器、队列优化、CPUIdle、CFS/EAS 参数（含二进制可调边界与全 SoC 矩阵）。 |
@@ -318,6 +327,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `vtools/thermal_guard.sh` | 可选温度保护：`$SD/thermal_guard.conf` 配置阈值、回差与目标档位；默认关闭；只降不升；手动切档进入 hold。 |
 | `vtools/battery_aware.sh` | 电量感知自动降档：`$SD/battery_aware.conf`；≤20% 切省电、≥25% 或充电恢复；默认开启。 |
 | `vtools/fps_aware.sh` | 帧率感知（FAS-lite）：`$SD/fps_aware.conf`；掉帧时临时抬高前台 uclamp.min，回落后恢复；默认关闭。 |
+| `vtools/telemetry.sh` | 数据采样：`$SD/telemetry.conf`；周期写入 `$SD/telemetry/status.csv`；支持 `sample/status/report`；默认开启。 |
 | `vtools/snapshot.sh` | 接管前原始 sysfs 状态快照与还原；支持 `take [--force]` / `restore [--quiet]` / `status`。 |
 | `vtools/legacy_gpu_restore.sh` | 旧版 GPU 原值记录恢复（不依赖旧 `/data/powercfg.sh`；供安装器/卸载脚本回退使用）。 |
 | `vtools/ab_sample.sh` | 只读采集电量、温度、CPU policy 和可用降频计数；不切模式、不写节点。 |
@@ -353,5 +363,5 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 
 - [SoC 映射和能力检测](./SUPPORTED_SOC.md)
 - [调度说明与参数研究](./调度说明.md)
-- [真机 A/B 测试方法](./TUNING_RESEARCH.md)
+- [数据采样与汇总](#数据采样telemetrysh)
 - [MoWei 上游项目](https://github.com/MoWei-2077/MW_CpuTurboScheduler)

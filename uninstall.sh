@@ -40,6 +40,7 @@ stop_pidfile "$SD/app_mode.pid" "app_mode.sh"
 stop_pidfile "$SD/thermal_guard.pid" "thermal_guard.sh"
 stop_pidfile "$SD/battery_aware.pid" "battery_aware.sh"
 stop_pidfile "$SD/fps_aware.pid" "fps_aware.sh"
+stop_pidfile "$SD/telemetry.pid" "telemetry.sh"
 stop_pidfile "$SD/screen_aware.pid" "screen_aware.sh"
 stop_pidfile "$SD/service.pid" "service.sh"
 killall -9 MW_CpuSpeedController 2>/dev/null

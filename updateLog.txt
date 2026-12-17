@@ -1,3 +1,9 @@
+v6.1.42-Ghost
+- 新增 KSU/Magisk 原生更新检测：module.prop 增加 updateJson 指向仓库 update.json（version/versionCode/zipUrl/changelog/homepage），管理器发现更高 versionCode 时提示并可直接下载刷入。
+- 新增 vtools/update_check.sh：curl/wget/busybox 回退读取 update.json，与 module.prop 的 versionCode 比较，输出 OK/NEW/ERR 单行结果，支持 GCTS_UPDATE_URL/GCTS_UPDATE_FILE 覆盖。
+- WebUI 设置页新增「更新」卡片：显示当前版本（含 versionCode）与最新版本，支持手动检查更新；发现新版本时提供「打开更新下载页」（am start，失败则复制链接）与「复制更新包链接」；打开 WebUI 时后台自动检查一次并提示；demo 模式同步。
+- README 增加「模块更新检测」章节与 update.json/update_check.sh 说明；DEEP_RESEARCH 追加第 12 节。
+
 v6.1.41-Ghost
 - 新增「数据采样」（vtools/telemetry.sh，默认开启）：每 60 秒写入 $SD/telemetry/status.csv（time/epoch/mode/capacity/battery_temp/status/p0..p7/top_uclamp_min/top_uclamp_max/fps/jank，pN 为 当前频率/上限/调速器）；超 512KB 轮转为 status.csv.1；支持 sample / status / report（按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率）；配置 $SD/telemetry.conf；接入 service.sh/restart.sh/uninstall.sh 与 WebUI 设置页开关/状态。
 - 清理 demo 演示 INI：移除 DisableQcomGpu、AdjQcomBus_dcvs 等 GPU 遗留键，演示配置同步为当前 SDM8G2 参数（v6.1.40 模板）。

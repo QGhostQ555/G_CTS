@@ -302,3 +302,14 @@
 | 数据采样 | 新增 `vtools/telemetry.sh`（默认开启，60 秒间隔，512KB 轮转）：写入 `$SD/telemetry/status.csv`（18 列：time/epoch/mode/capacity/battery_temp/status/p0..p7/top_uclamp_min/top_uclamp_max/fps/jank）；`sample/status/report` 命令，`report` 按档位汇总平均电量、平均/最高温度、平均 FPS/掉帧与各 policy 平均当前/上限频率；接入 `service.sh`/`restart.sh`/`uninstall.sh` 与 WebUI 设置页开关/状态 |
 | GitHub 描述与 README | 仓库 About 描述改为完整中文；`README.md` 改为中文全文为主，完整英文放入 `<details><summary>English (click to expand)</summary>` 折叠块；Release 正文保持中文完整显示 + 英文折叠 |
 | 移除真机 A/B 验证内容 | 删除 `TUNING_RESEARCH.md`，清理 README / 调度说明 / DEEP_RESEARCH / SOC_OPTIMIZATION 中的 A/B 验证引用与「待真机 A/B 验证/复验」字样，改为指向内置数据采样 |
+
+---
+
+## 12. v6.1.42 实施记录：KSU / WebUI 更新检测
+
+| 项目 | 实施内容 |
+|---|---|
+| KSU / Magisk 原生更新 | `module.prop` 增加 `updateJson=https://raw.githubusercontent.com/QGhostQ555/G_CTS/main/update.json`；仓库根目录新增 `update.json`（version/versionCode/zipUrl/changelog/homepage），管理器按 `versionCode` 提示并可直接下载刷入 |
+| 更新检测脚本 | 新增 `vtools/update_check.sh`：curl → wget → busybox wget 回退读取 `update.json`（8 秒超时），比较 `versionCode` 输出 `OK|版本|code`、`NEW|版本|code|zip|changelog|homepage` 或 `ERR|原因`；支持 `GCTS_UPDATE_URL` / `GCTS_UPDATE_FILE` 覆盖便于测试 |
+| WebUI 更新卡片 | 设置页新增「更新」卡片：当前版本（含 versionCode）、最新版本/检查结果、「检查更新」按钮；发现新版本时显示「打开更新下载页」（`am start` 打开浏览器，失败则复制链接）与「复制更新包链接」；打开 WebUI 时后台自动检查一次并 toast 提示 |
+| 文档 | README 增加「模块更新检测（KSU / Magisk / WebUI）」章节与 `update.json` / `update_check.sh` 文件说明；Release 继续中文正文 + 折叠英文 |

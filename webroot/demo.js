@@ -18,7 +18,7 @@ const seedLog = () => { const t = n => new Date(Date.now() - n * 1000).toISOStri
 seedLog();
 window.__demoApi = {
   async info() { await wait(250); return ['PROP|POCO F6 Pro|23113RKC6C|SM8550|kalama|15|5.15.153-android13-8',
-    'MOD|v6.1.41-Ghost|SDM8G2', ...Object.keys(OPP).map(p => `POL|${p}|${CPUS[p]}|${OPP[p].split(' ').pop()}|${OPP[p]}|walt schedutil performance powersave`),
+    'MOD|v6.1.42-Ghost|SDM8G2|20261083', ...Object.keys(OPP).map(p => `POL|${p}|${CPUS[p]}|${OPP[p].split(' ').pop()}|${OPP[p]}|walt schedutil performance powersave`),
     'IOS|none mq-deadline [kyber] bfq', 'IOCAP|4|1|1|4',
     'IDLE|ladder menu qcom-cpu-lpm|qcom-cpu-lpm|1'].join('\n'); },
   async live() { await wait(60); const s = (Date.now() - t0) / 1000;
@@ -41,6 +41,8 @@ window.__demoApi = {
   async setThermalGuard(on) { tgOn = !!on; return true; },
   async setBatteryAware(on) { batOn = !!on; return true; },
   async setFpsAware(on) { fpsOn = !!on; return true; },
-  async setTelemetry(on) { tmOn = !!on; return true; }
+  async setTelemetry(on) { tmOn = !!on; return true; },
+  async checkUpdate() { await wait(300); return 'NEW|v6.1.42-Ghost|20261083|https://github.com/QGhostQ555/G_CTS/releases/download/v6.1.42-Ghost/G_CTS-v6.1.42-Ghost.zip|https://github.com/QGhostQ555/G_CTS/releases/tag/v6.1.42-Ghost|https://github.com/QGhostQ555/G_CTS'; },
+  async openUrl() { return true; }
 };
 })();

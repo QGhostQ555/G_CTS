@@ -10,11 +10,13 @@
 
 SCRIPT_DIR=${0%/*}
 [ "$SCRIPT_DIR" = "$0" ] && SCRIPT_DIR=.
-if [ "$SCRIPT_DIR" = "." ]; then
-  MODDIR=".."
-else
-  MODDIR=${SCRIPT_DIR%/vtools}
-fi
+case "$SCRIPT_DIR" in
+  .|vtools) MODDIR="." ;;
+  *)
+    MODDIR=${SCRIPT_DIR%/vtools}
+    [ -n "$MODDIR" ] || MODDIR="."
+    ;;
+esac
 PROP="$MODDIR/module.prop"
 URL_DEFAULT="https://raw.githubusercontent.com/QGhostQ555/G_CTS/main/update.json"
 URL="${GCTS_UPDATE_URL:-$URL_DEFAULT}"

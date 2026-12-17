@@ -183,10 +183,17 @@ screen_settling() {
   [ $((now - lm)) -lt 3 ]
 }
 
+load_conf_cached() {
+  m="$(stat -c %Y "$CONF_FILE" 2>/dev/null)"
+  if [ "$CONF_LOADED" = 1 ] && [ -n "$m" ] && [ "$m" = "$CONF_MTIME" ]; then return 0; fi
+  load_conf
+  CONF_MTIME="$m"
+  CONF_LOADED=1
+}
 tick() {
   mkdir -p "$SD" 2>/dev/null
   ensure_conf
-  load_conf
+  load_conf_cached
   if [ "$ENABLED" -ne 1 ]; then
     [ -f "$STATE_FILE" ] && rm -f "$STATE_FILE"
     return 0
@@ -263,7 +270,7 @@ watch_loop() {
   log_app "按应用自动切档服务已启动（pid $$，默认关闭，需在 WebUI 或 app_mode.conf 启用）"
   while :; do
     tick
-    sleep "$POLL"
+    if [ "$ENABLED" -eq 1 ]; then sleep "$POLL"; else sleep 10; fi
   done
 }
 

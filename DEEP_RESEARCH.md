@@ -313,3 +313,14 @@
 | 更新检测脚本 | 新增 `vtools/update_check.sh`：curl → wget → busybox wget 回退读取 `update.json`（8 秒超时），比较 `versionCode` 输出 `OK|版本|code`、`NEW|版本|code|zip|changelog|homepage` 或 `ERR|原因`；支持 `GCTS_UPDATE_URL` / `GCTS_UPDATE_FILE` 覆盖便于测试 |
 | WebUI 更新卡片 | 设置页新增「更新」卡片：当前版本（含 versionCode）、最新版本/检查结果、「检查更新」按钮；发现新版本时显示「打开更新下载页」（`am start` 打开浏览器，失败则复制链接）与「复制更新包链接」；打开 WebUI 时后台自动检查一次并 toast 提示 |
 | 文档 | README 增加「模块更新检测（KSU / Magisk / WebUI）」章节与 `update.json` / `update_check.sh` 文件说明；Release 继续中文正文 + 折叠英文 |
+
+---
+
+## 13. v6.1.43 实施记录：常驻监听降耗
+
+| 项目 | 实施内容 |
+|---|---|
+| 配置解析缓存 | `app_mode.sh` / `thermal_guard.sh` / `battery_aware.sh` / `fps_aware.sh` / `telemetry.sh` 新增 `load_conf_cached`：用 `stat -c %Y` 比较 `conf` 修改时间，未变化时复用上次解析结果，避免每轮对每行 `tr/sed` 的多次 fork（原 `fps_aware` 关闭时约 2 秒十余次 fork） |
+| 禁用退避 | 五个监听在 `enabled=false` 时由原轮询间隔（2–10 秒）改为 10 秒退避，仅 1 次 `stat`；WebUI 开关提示改为「约 10 秒内生效」 |
+| 帧率采样间隔 | `fps_aware` 默认 `poll_interval` 2→3 秒（`dumpsys SurfaceFlinger --latency` 是开销最大的采样） |
+| 文档 | README 增加「功耗与待机开销」章节（常驻组件开销表、降耗优化、亮屏侧取舍与建议） |

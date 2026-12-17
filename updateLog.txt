@@ -1,3 +1,8 @@
+v6.1.43-Ghost
+- 常驻监听降耗：app_mode / thermal_guard / battery_aware / fps_aware / telemetry 增加配置 mtime 缓存（配置文件未变不再逐行 fork tr/sed 解析，轮询只剩 1 次 stat）；enabled=false 时改为 10 秒退避；fps_aware 默认 poll_interval 2→3 秒；WebUI 对应开关提示改为「约 10 秒内生效」。
+- README 增加「功耗与待机开销」章节（常驻组件开销表、降耗优化、亮屏侧取舍与省电建议）；DEEP_RESEARCH 追加第 13 节。
+- update.json / module.prop 更新至 v6.1.43-Ghost（versionCode 20261084），KSU/WebUI 更新检测可发现新版本。
+
 v6.1.42-Ghost
 - 新增 KSU/Magisk 原生更新检测：module.prop 增加 updateJson 指向仓库 update.json（version/versionCode/zipUrl/changelog/homepage），管理器发现更高 versionCode 时提示并可直接下载刷入。
 - 新增 vtools/update_check.sh：curl/wget/busybox 回退读取 update.json，与 module.prop 的 versionCode 比较，输出 OK/NEW/ERR 单行结果，支持 GCTS_UPDATE_URL/GCTS_UPDATE_FILE 覆盖。

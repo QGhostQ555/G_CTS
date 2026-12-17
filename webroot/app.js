@@ -369,7 +369,7 @@ fi`);
 CONF="$SD/fps_aware.conf"
 mkdir -p "$SD"
 if [ ! -f "$CONF" ]; then
-  printf '%s\\n' '# G_CTS 帧率感知（FAS-lite，默认关闭，可在 WebUI 设置页开启）' "enabled=${v}" 'poll_interval=2' 'jank_enter=0.15' 'jank_exit=0.08' 'boost_uclamp=60' 'min_frames=30' > "$CONF"
+  printf '%s\\n' '# G_CTS 帧率感知（FAS-lite，默认关闭，可在 WebUI 设置页开启）' "enabled=${v}" 'poll_interval=3' 'jank_enter=0.15' 'jank_exit=0.08' 'boost_uclamp=60' 'min_frames=30' > "$CONF"
 else
   awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
 fi`);
@@ -1060,7 +1060,7 @@ function renderSet() {
     appBits.push(`${ex.appRules} 条规则`);
     if (ex.appPkg) appBits.push(`当前 ${ex.appPkg}${ex.appMode ? ' → ' + ex.appMode : ''}`);
   }
-  const appSub = `前台应用命中规则时自动切档，离开后恢复${appBits.length ? ' · ' + appBits.join(' · ') : ''}；规则在 app_mode.conf 编辑，开关立即生效`;
+  const appSub = `前台应用命中规则时自动切档，离开后恢复${appBits.length ? ' · ' + appBits.join(' · ') : ''}；规则在 app_mode.conf 编辑，开关约 10 秒内生效`;
   const tgOn = ex ? ex.tgEnabled : false;
   const tgBits = [];
   if (ex) {
@@ -1071,7 +1071,7 @@ function renderSet() {
     else if (ex.tgLevel === 'crit') tgBits.push('已降为省电');
     else if (ex.tgLevel === 'hold') tgBits.push('用户接管中');
   }
-  const tgSub = `温度达到阈值自动降档、回落后恢复（默认 43℃ 均衡 / 45℃ 省电 / 40℃ 恢复）${tgBits.length ? ' · ' + tgBits.join(' · ') : ''}；开关立即生效`;
+  const tgSub = `温度达到阈值自动降档、回落后恢复（默认 43℃ 均衡 / 45℃ 省电 / 40℃ 恢复）${tgBits.length ? ' · ' + tgBits.join(' · ') : ''}；开关约 10 秒内生效`;
   const batOn = ex ? ex.batEnabled : true;
   const batBits = [];
   if (ex) {
@@ -1080,7 +1080,7 @@ function renderSet() {
     if (ex.batState === 'hold') batBits.push('用户接管中');
     else if (ex.batState && MID[ex.batState]) batBits.push('已接管 → ' + MID[ex.batState].name);
   }
-  const batSub = `电量 ≤20% 自动切省电、≥25% 或充电恢复${batBits.length ? ' · ' + batBits.join(' · ') : ''}；开关立即生效`;
+  const batSub = `电量 ≤20% 自动切省电、≥25% 或充电恢复${batBits.length ? ' · ' + batBits.join(' · ') : ''}；开关约 10 秒内生效`;
   const fpsOn = ex ? ex.fpsEnabled : false;
   const fpsBits = [];
   if (ex) {
@@ -1088,7 +1088,7 @@ function renderSet() {
     if (ex.fpsBoost) fpsBits.push('掉帧提频中');
     if (ex.fpsVal) fpsBits.push(`最近 ${ex.fpsVal} fps${ex.fpsJank ? ' / 掉帧 ' + ex.fpsJank : ''}`);
   }
-  const fpsSub = `采样前台帧间隔，连续掉帧临时抬高前台 uclamp.min，回落后恢复${fpsBits.length ? ' · ' + fpsBits.join(' · ') : ''}；开关立即生效`;
+  const fpsSub = `采样前台帧间隔，连续掉帧临时抬高前台 uclamp.min，回落后恢复${fpsBits.length ? ' · ' + fpsBits.join(' · ') : ''}；开关约 10 秒内生效`;
   const tmOn = ex ? ex.tmEnabled : true;
   const tmBits = [];
   if (ex) {
@@ -1097,7 +1097,7 @@ function renderSet() {
     if (ex.tmSize) tmBits.push(`${(ex.tmSize / 1024).toFixed(1)} KB`);
     if (ex.tmLast) tmBits.push('最近 ' + ex.tmLast.slice(0, 19).replace('T', ' '));
   }
-  const tmSub = `每 60 秒记录档位/频率/电量/温度/帧率到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关立即生效`;
+  const tmSub = `每 60 秒记录档位/频率/电量/温度/帧率到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关约 10 秒内生效`;
   p.innerHTML = `
   <h2 class="sec">外观</h2>
   <section class="card"><div class="seg" role="radiogroup">${th.map(([k, n, i]) => `<button class="press ${prefs.theme === k ? 'on' : ''}" data-theme="${k}" role="radio" aria-checked="${prefs.theme === k}">${ic(i)}${n}</button>`).join('')}</div>

@@ -4,7 +4,7 @@
 #
 # 规则（$SD/fps_aware.conf）：
 # - enabled=true/false（默认 false，修改后无需重启，下一轮 tick 生效）
-# - poll_interval=2（秒）
+# - poll_interval=3（秒）
 # - jank_enter=0.15 / jank_exit=0.08（掉帧比例进入/退出阈值，带迟滞）
 # - boost_uclamp=60（掉帧时写入 /dev/cpuctl/top-app/cpu.uclamp.min 的下限提升值，0-100）
 # - min_frames=30（单次采样最少有效帧数，太少不判定）
@@ -38,7 +38,7 @@ ensure_conf() {
 # G_CTS 帧率感知（FAS-lite，默认关闭，可在 WebUI 设置页开启）
 # 采样前台图层帧间隔，连续掉帧时临时抬高前台 uclamp.min，回落后恢复；不切换档位
 enabled=false
-poll_interval=2
+poll_interval=3
 jank_enter=0.15
 jank_exit=0.08
 boost_uclamp=60
@@ -48,7 +48,7 @@ CONF
 
 load_conf() {
   ENABLED=0
-  POLL=2; JANK_ENTER=15; JANK_EXIT=8; BOOST=60; MIN_FRAMES=30
+  POLL=3; JANK_ENTER=15; JANK_EXIT=8; BOOST=60; MIN_FRAMES=30
   [ -r "$CONF_FILE" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -180,10 +180,17 @@ restore_uclamp() {
   boosting=0; bad=0; good=0; saved=""
 }
 
+load_conf_cached() {
+  m="$(stat -c %Y "$CONF_FILE" 2>/dev/null)"
+  if [ "$CONF_LOADED" = 1 ] && [ -n "$m" ] && [ "$m" = "$CONF_MTIME" ]; then return 0; fi
+  load_conf
+  CONF_MTIME="$m"
+  CONF_LOADED=1
+}
 tick() {
   mkdir -p "$SD" 2>/dev/null
   ensure_conf
-  load_conf
+  load_conf_cached
   read_state
   if [ "$ENABLED" -ne 1 ]; then
     if [ "$boosting" -eq 1 ]; then restore_uclamp; fi
@@ -269,7 +276,7 @@ watch_loop() {
   log_fps "帧率感知（FAS-lite）服务已启动（pid $$，默认关闭，需在 WebUI 或 fps_aware.conf 启用）"
   while :; do
     tick
-    sleep "$POLL"
+    if [ "$ENABLED" -eq 1 ]; then sleep "$POLL"; else sleep 10; fi
   done
 }
 

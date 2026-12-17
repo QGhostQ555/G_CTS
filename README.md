@@ -226,7 +226,7 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 
 ### 帧率感知 FAS-lite（`vtools/fps_aware.sh`）
 
-- 默认关闭；配置 `$SD/fps_aware.conf`：`enabled=false`、`poll_interval=2`、`jank_enter=0.15`、`jank_exit=0.08`、`boost_uclamp=60`、`min_frames=30`。
+- 默认关闭；配置 `$SD/fps_aware.conf`：`enabled=false`、`poll_interval=3`、`jank_enter=0.15`、`jank_exit=0.08`、`boost_uclamp=60`、`min_frames=30`。
 - 采样：`dumpsys SurfaceFlinger --list` 找前台图层 → `--latency <layer>` 取帧时间戳，计算 fps 与掉帧比例（帧间隔 >1.5×刷新周期记为掉帧）。
 - 算法：连续 2 次掉帧比例 ≥ `jank_enter` 时把 `/dev/cpuctl/top-app/cpu.uclamp.min` 抬到 `boost_uclamp`（记录原值，若原值已更高则不接管）；持续提频期间若守护进程切档写入新值会更新记录并重新抬高；连续 3 次 ≤ `jank_exit` 恢复原值。只调 uclamp，不切档；息屏/关闭时恢复原值。
 - 状态 `fps_aware.state`（`boosting|bad|good|saved|fps|jank`）、`fps_aware.pid`；日志 `[fps]`。查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/fps_aware.sh status`。
@@ -257,6 +257,30 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 
 - 卸载时若还原存在失败项，`$SD/snapshot` 会与旧版 GPU 原值记录一样被保留，便于手动处理；否则随 `$SD` 一起清理。
 - WebUI：设置页「附加功能」卡片显示快照是否已生成、保存项数与采集时间；快照仍由 `service.sh` / `uninstall.sh` 自动采集与还原，不提供在守护进程运行中强制重取的入口，避免把已接管的值误存成原始值。
+
+## 功耗与待机开销
+
+### 常驻组件开销（v6.1.43 起）
+
+| 组件 | 默认 | 轮询/唤醒 | 说明 |
+|---|---|---|---|
+| 调度守护进程 `MW_CpuSpeedController` | 运行 | inotify 事件驱动，无周期轮询 | 仅在档位/配置变化时写 sysfs |
+| `screen_aware.sh` | 开启 | 1 秒/次 `getprop debug.tracing.screen_state` | 纯 shell 解析配置，仅 1 次属性读取；保证息屏/亮屏及时切换 |
+| `battery_aware.sh` | 开启 | 30 秒/次，读 `capacity`/`status` | 配置未变不重复解析；低电量自动省电反而省电 |
+| `telemetry.sh` | 开启 | 60 秒/次，读约 30 个 sysfs 节点 + 追加 1 行 CSV | 开销极小（每分钟 1 次采样） |
+| `app_mode.sh` | 关闭 | 关闭时 10 秒/次轻量检查（仅 stat 配置文件）；开启后 5 秒/次读前台包名（`dumpsys activity`） | 开启后有可感知开销，按需使用 |
+| `thermal_guard.sh` | 关闭 | 关闭时 10 秒/次轻量检查；开启后 10 秒/次读电池温度 | 开销很小 |
+| `fps_aware.sh` | 关闭 | 关闭时 10 秒/次轻量检查；开启后 3 秒/次 `dumpsys SurfaceFlinger --latency` | 开启后开销最大（SurfaceFlinger dump 较重），建议只在调校/验证时开 |
+
+### v6.1.43 降耗优化
+- 五个监听脚本增加配置 mtime 缓存：配置文件未变化时不再逐行 fork `tr/sed` 解析，轮询只剩 1 次 `stat`。
+- 关闭状态的监听从原来的 2–10 秒轮询改为 10 秒退避，待机唤醒次数大幅下降（例如 `fps_aware` 关闭时由约每 2 秒十余次 fork 降到每 10 秒 1 次）。
+- 帧率感知默认间隔 2 秒 → 3 秒；WebUI 开关提示改为「约 10 秒内生效」。
+
+### 亮屏/性能侧
+- S/A 级 uclamp 抬升（均衡 top-app min 20/15、性能前台 max 75/70）与 `LaunchBoost`（S 级 1000 ms、A 级 1200 ms、B 级 1500 ms，×1.25 上限）会让重负载/应用切换瞬间功耗略增，属预期取舍；待机时守护进程不触发 LaunchBoost，不影响待机功耗。
+- 温度保护默认关闭；开启后在高温时自动降档，可减少持续高温带来的额外漏电。
+- 想进一步压待机功耗：可在 WebUI → 设置 → 附加功能 关闭「数据采样」（不需要采样时）；「帧率感知」保持关闭；「电量感知」「屏幕状态感知」建议保留。
 
 ## SoC 配置文件索引
 

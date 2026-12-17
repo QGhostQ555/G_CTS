@@ -123,9 +123,16 @@ sample() {
   return 0
 }
 
+load_conf_cached() {
+  m="$(stat -c %Y "$CONF_FILE" 2>/dev/null)"
+  if [ "$CONF_LOADED" = 1 ] && [ -n "$m" ] && [ "$m" = "$CONF_MTIME" ]; then return 0; fi
+  load_conf
+  CONF_MTIME="$m"
+  CONF_LOADED=1
+}
 tick() {
   ensure_conf
-  load_conf
+  load_conf_cached
   [ "$ENABLED" -eq 1 ] || return 0
   sample
 }
@@ -203,8 +210,8 @@ watch_loop() {
   log_tm "数据采样服务已启动（pid $$）"
   while :; do
     tick
-    load_conf
-    sleep "$INTERVAL"
+    load_conf_cached
+    if [ "$ENABLED" -eq 1 ]; then sleep "$INTERVAL"; else sleep 10; fi
   done
 }
 

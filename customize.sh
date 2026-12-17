@@ -5,11 +5,14 @@
 SD=/sdcard/Android/MW_CpuSpeedController
 CPUDIR=/sys/devices/system/cpu
 # 与 get_config_name() 的实际映射保持一致，供安装提示使用
-SUPPORTED_LIST="SDM660 SDM750G SDM765G SDM7G2+ SDM7G3+ SDM7sG2 SDM855 SDM865 SDM870 SDM888 SDM8Elite SDM8G1 SDM8G1+ SDM8G2 SDM8G3 MTK720 MTK1080 MTKG99 MTK1100 MTK1200 MTK8100 MTK8200 MTK8300 MTK8300Ultra MTK8400Ultra MTK9000 MTK9200+ MTK9300+ MTK9400+"
+SUPPORTED_LIST="SDM660 SDM750G SDM765G SDM7G2+ SDM7G3 SDM7G3+ SDM7sG2 SDM855 SDM865 SDM870 SDM888 SDM8Elite SDM8G1 SDM8G1+ SDM8G2 SDM8G3 MTK720 MTK1080 MTKG99 MTK1100 MTK1200 MTK8100 MTK8200 MTK8300 MTK8300Ultra MTK8400Ultra MTK9000 MTK9200 MTK9200+ MTK9300+ MTK9400+"
 MODES="powersave balance performance fast"
 
 if ! command -v ui_print >/dev/null 2>&1; then
   ui_print() { echo "$1"; }
+fi
+if ! command -v abort >/dev/null 2>&1; then
+  abort() { ui_print "$1"; exit 1; }
 fi
 say() { ui_print "$1"; }
 
@@ -31,11 +34,12 @@ ini_get() {   # ini_get 文件 段 键
 ini_set() {   # ini_set 文件 段 键 新值   (仅替换数值/单词，保留行尾 CRLF 与引号)
   sed -i "/^\[$2\]/,/^\[/ s/^\($3[[:space:]]*=[[:space:]]*\)[^[:cntrl:]]*/\1$4/" "$1"
 }
-ini_ensure_zero() {
+ini_ensure_false() {
   file=$1 section=$2 key=$3
-  [ -n "$(ini_get "$file" "$section" "$key")" ] && return 0
+  ini_set "$file" "$section" "$key" false || return 1
+  [ "$(ini_get "$file" "$section" "$key")" = false ] && return 0
   tmp="${file}.tmp.$$"
-  awk -v sec="[$section]" -v line="$key = 0" '
+  awk -v sec="[$section]" -v line="$key = false" '
     { clean=$0; sub(/\r$/, "", clean); print }
     clean == sec { print line }
   ' "$file" > "$tmp" && mv -f "$tmp" "$file"
@@ -89,22 +93,24 @@ _type_pineapple() {
   case "$(soc_model)" in
     SM8650*) echo SDM8G3; return ;;
     SM7675*|SM8635*) echo "SDM7G3+"; return ;;
+    SM7550*) echo SDM7G3; return ;;
   esac
   [ "$(get_maxfreq 7)" -le 3000000 ] && echo "SDM7G3+" || echo SDM8G3
 }
 _type_kona()      { [ "$(get_maxfreq 7)" -lt 3187000 ] && echo SDM865 || echo SDM870; }
 _type_mt6893()    { [ "$(get_maxfreq 7)" -le 2600000 ] && echo MTK1100 || echo MTK1200; }
 _type_mt6895()    { [ "$(get_maxfreq 7)" -lt 3100000 ] && echo MTK8100 || echo MTK8200; }
+_type_mt6985()    { [ "$(get_maxfreq 7)" -le 3100000 ] && echo MTK9200 || echo "MTK9200+"; }
 
 get_config_name() {
   case "$1" in
     pineapple) _type_pineapple ;;  kalama) _type_kalama ;;  taro) _type_taro ;;
     lahaina) _type_lahaina ;;      kona) _type_kona ;;      sun) echo SDM8Elite ;;
     SAIPAN) echo SDM765G ;;        sdm660|sdm636) echo SDM660 ;;
-    SM7675) echo "SDM7G3+" ;;      msmnile) echo SDM855 ;;  parrot) echo "SDM7G2+" ;;
+    SM7675) echo "SDM7G3+" ;;      SM7550*|crow) echo SDM7G3 ;;  msmnile) echo SDM855 ;;  parrot) echo "SDM7G2+" ;;
     bengal) echo SDM7sG2 ;;        SM7225) echo SDM750G ;;
     mt6853) echo MTK720 ;;  mt6893) _type_mt6893 ;;  mt6895) _type_mt6895 ;;
-    mt6983) echo MTK9000 ;; mt6985) echo "MTK9200+" ;; mt6989) echo "MTK9300+" ;;
+    mt6983) echo MTK9000 ;; mt6985) _type_mt6985 ;; mt6989) echo "MTK9300+" ;;
     mt6892) echo MTK8300 ;; mt6897) echo MTK8300Ultra ;; mt6899) echo MTK8400Ultra ;;
     k6991v1_64) echo "MTK9400+" ;; mt6877) echo MTK1080 ;; mt6789) echo MTKG99 ;;
     *) echo unsupported ;;
@@ -115,6 +121,49 @@ mode_cn() { case "$1" in powersave) echo 省电;; balance) echo 均衡;; perform
 
 # ───────────── 安装流程 ─────────────
 [ "$(id -u)" != "0" ] && { say "请以 root 权限安装"; exit 1; }
+
+killall -9 MW_CpuSpeedController 2>/dev/null
+if [ -s "$SD/gpu_idle_timer.orig" ] || [ -s "$SD/gpu_freq.orig" ]; then
+  legacy_restorer=
+  if [ -f /data/powercfg.sh ] && grep -q "restore_gpu" /data/powercfg.sh 2>/dev/null; then
+    legacy_restorer=/data/powercfg.sh
+  elif [ -f "$MODPATH/vtools/legacy_gpu_restore.sh" ]; then
+    legacy_restorer="$MODPATH/vtools/legacy_gpu_restore.sh"
+  fi
+  if [ -s "$SD/gpu_idle_timer.orig" ]; then
+    if [ -n "$legacy_restorer" ]; then
+      legacy_result=$(sh "$legacy_restorer" restore_gpu 2>&1)
+      legacy_status=$?
+      [ -n "$legacy_result" ] && say "  旧版 GPU 空闲计时器恢复：$legacy_result"
+      if [ "$legacy_status" -eq 0 ]; then
+        rm -f "$SD/gpu_idle_timer.orig" "$SD/gpu_idle_timer.unsupported"
+      else
+        say "  ! 旧版 GPU 空闲计时器未能恢复，原值记录改名 .orphaned 保留后继续安装"
+        mv -f "$SD/gpu_idle_timer.orig" "$SD/gpu_idle_timer.orig.orphaned" 2>/dev/null
+        rm -f "$SD/gpu_idle_timer.unsupported"
+      fi
+    else
+      say "  ! 发现旧版 GPU 空闲计时器原值记录，但没有可用的恢复脚本；记录改名 .orphaned 后继续安装"
+      mv -f "$SD/gpu_idle_timer.orig" "$SD/gpu_idle_timer.orig.orphaned" 2>/dev/null
+    fi
+  fi
+  if [ -s "$SD/gpu_freq.orig" ]; then
+    if [ -n "$legacy_restorer" ]; then
+      legacy_result=$(sh "$legacy_restorer" restore_gpu_freq 2>&1)
+      legacy_status=$?
+      [ -n "$legacy_result" ] && say "  旧版 GPU 频率范围恢复：$legacy_result"
+      if [ "$legacy_status" -eq 0 ]; then
+        rm -f "$SD/gpu_freq.orig"
+      else
+        say "  ! 旧版 GPU 频率范围未能恢复，原值记录改名 .orphaned 保留后继续安装"
+        mv -f "$SD/gpu_freq.orig" "$SD/gpu_freq.orig.orphaned" 2>/dev/null
+      fi
+    else
+      say "  ! 发现旧版 GPU 频率原值记录，但没有可用的恢复脚本；记录改名 .orphaned 后继续安装"
+      mv -f "$SD/gpu_freq.orig" "$SD/gpu_freq.orig.orphaned" 2>/dev/null
+    fi
+  fi
+fi
 
 banner() {
   hr
@@ -156,15 +205,25 @@ say "  以下频率单位为 GHz；档位值是允许上限，不代表 CPU 会�
 
 say " "; say "▌ 部署配置"
 mkdir -p "$SD"
+# 升级时归档旧版 service.log，避免旧版功能（GPU/线程亲和等）遗留日志混入新版本排查
+if [ -s "$SD/service.log" ]; then
+  mv -f "$SD/service.log" "$SD/service.log.old" 2>/dev/null || :
+fi
 rm -f "$SD/Performance.conf" "$SD/Performance.conf.bak"
+# 备份旧配置（保留最近 3 份，与 WebUI 备份列表兼容）
+if [ -f "$SD/config.ini" ]; then
+  bk="$SD/config.ini.bak.$(date +%Y%m%d-%H%M%S)"
+  cp -f "$SD/config.ini" "$bk" 2>/dev/null || :
+  ls -1t "$SD"/config.ini.bak.* 2>/dev/null | tail -n +4 | while IFS= read -r old_bak; do
+    rm -f "$old_bak"
+  done
+fi
 cp -f "$SRC" "$SD/config.ini"
 echo "$cfgname" > "$MODPATH/profile"
-for mode in $MODES; do
-  ini_ensure_zero "$SD/config.ini" "$mode" GpuMinFreq ||
-    abort "! 无法初始化 $mode GPU 最低频率配置"
-  ini_ensure_zero "$SD/config.ini" "$mode" GpuMaxFreq ||
-    abort "! 无法初始化 $mode GPU 最高频率配置"
-done
+ini_ensure_false "$SD/config.ini" function DisableQcomGpu ||
+  abort "! 无法将旧版 GPU Boost 开关固定为关闭"
+ini_ensure_false "$SD/config.ini" Other AdjQcomBus_dcvs ||
+  abort "! 无法将旧版 GPU 总线开关固定为关闭"
 say "  已复制 $cpu_name 的四档配置到 $SD/config.ini。"
 say "  后续会按本机 CPU policy 校验簇映射，并校准各档频率上限。"
 
@@ -225,51 +284,9 @@ if [ -z "$idle_available" ] || [ -z "$idle_current" ] || [ ! -w "$idle_file" ] |
 else
   idle_summary="CPUIdle：可用项 $idle_available · 当前 $idle_current"
 fi
-bus_ok=1; bus_count=0
-for key in CPUllccmin CPUllccmax CPUddrmin CPUddrmax; do
-  node="$(ini_get "$SD/config.ini" Bus_dcvs "$key")"
-  if [ -n "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
-    bus_count=$((bus_count + 1))
-  else bus_ok=0
-  fi
-done
-[ "$bus_count" -eq 4 ] || bus_ok=0
-if [ "$bus_ok" -ne 1 ]; then
-  ini_set "$SD/config.ini" Other AdjQcomBus_dcvs false
-  bus_summary="DDR/LLCC：配置引用节点未全量支持 · 开关关闭"
-else
-  bus_summary="DDR/LLCC：4 个配置节点可读写"
-fi
-gpu_node=/sys/class/kgsl/kgsl-3d0/idle_timer
-if [ -r "$gpu_node" ] && [ -w "$gpu_node" ]; then
-  gpu_current=$(tr -d '\r\n ' < "$gpu_node" 2>/dev/null)
-  gpu_summary="KGSL idle_timer：支持 · 当前 ${gpu_current:-未知} ms"
-elif [ -e "$gpu_node" ]; then
-  gpu_summary="KGSL idle_timer：不可读/写 · 不提供调节"
-else
-  gpu_summary="KGSL idle_timer：不支持 · 不会写入"
-fi
-gpu_freq_dir=/sys/class/kgsl/kgsl-3d0/devfreq
-gpu_freq_count=0
-for f in $(cat "$gpu_freq_dir/available_frequencies" 2>/dev/null); do
-  case "$f" in ''|*[!0-9]*) continue ;; esac
-  gpu_freq_count=$((gpu_freq_count + 1))
-done
-if [ "$gpu_freq_count" -gt 1 ] &&
-   [ -r "$gpu_freq_dir/min_freq" ] && [ -w "$gpu_freq_dir/min_freq" ] &&
-   [ -r "$gpu_freq_dir/max_freq" ] && [ -w "$gpu_freq_dir/max_freq" ]; then
-  gpu_freq_summary="KGSL GPU 频率：$gpu_freq_count 个可用频点 · 上下限节点可读写"
-elif [ -e "$gpu_freq_dir/min_freq" ] || [ -e "$gpu_freq_dir/max_freq" ]; then
-  gpu_freq_summary="KGSL GPU 频率：接口/频点不完整 · 不提供调节"
-else
-  gpu_freq_summary="KGSL GPU 频率：不支持 · 保持驱动控制"
-fi
 say "  │ $io_summary"
 say "  │ $io_tune_summary"
 say "  │ $idle_summary"
-say "  │ $bus_summary"
-say "  │ $gpu_summary"
-say "  │ $gpu_freq_summary"
 say "  └────────────────────────────────┘"
 
 # 校验 CoreFramework：本机不存在的 policy 从配置中移除，避免「大核无频率」幽灵簇

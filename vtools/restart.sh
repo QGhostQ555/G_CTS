@@ -14,6 +14,11 @@ is_running_pid() {
   case " $(pidof MW_CpuSpeedController 2>/dev/null) " in *" $1 "*) return 0 ;; esac
   return 1
 }
+screen_watcher_alive() {
+  sw_pid="$(cat "$SD/screen_aware.pid" 2>/dev/null)"
+  case "$sw_pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$sw_pid" 2>/dev/null
+}
 
 [ -x "$BIN" ] || chmod 0755 "$BIN" 2>/dev/null
 [ -x "$BIN" ] || fail "守护进程不存在或不可执行：$BIN"
@@ -81,6 +86,8 @@ if pidof MW_CpuSpeedController >/dev/null 2>&1; then
   killall -9 MW_CpuSpeedController 2>/dev/null
 fi
 rm -f "$SD/daemon.pid"
+[ -f "$MODDIR/vtools/snapshot.sh" ] &&
+  sh "$MODDIR/vtools/snapshot.sh" take >> "$SD/service.log" 2>&1
 setsid nohup "$BIN" >/dev/null 2>&1 &
 i=0
 while [ "$i" -lt 12 ]; do
@@ -91,6 +98,9 @@ while [ "$i" -lt 12 ]; do
   done
   if is_running_pid "$DPID"; then
     printf '%s\n' "$DPID" > "$SD/daemon.pid"
+    if [ -f "$MODDIR/vtools/screen_aware.sh" ] && ! screen_watcher_alive; then
+      setsid nohup sh "$MODDIR/vtools/screen_aware.sh" watch >/dev/null 2>&1 &
+    fi
     sh "$MODDIR/vtools/desc.sh" >/dev/null 2>&1
     echo "running"
     exit 0

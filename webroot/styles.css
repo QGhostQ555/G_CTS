@@ -420,3 +420,13 @@ button:focus:not(:focus-visible){outline:none}
 /* Navigation: the selected pill is the only persistent emphasis; tapping does not tint it. */
 .navbar button:active .pill{transform:none!important;filter:none!important}
 .navbar .on:active .pill{filter:none!important}
+
+/* 调校页：四档模式选择与“设为当前模式” */
+.mode-pick{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0 0 14px}
+.mode-pick button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:68px;padding:10px 4px;border-radius:16px;border:1px solid var(--outline-variant);background:var(--surface-container);color:var(--on-surface-variant);font-size:13px;font-weight:500;line-height:18px;transition:background .15s,color .15s,border-color .15s}
+.mode-pick button .ic{width:20px;height:20px}
+.mode-pick button.sel{background:var(--secondary-container);color:var(--on-secondary-container);border-color:transparent}
+.mode-pick button .cur{position:absolute;top:7px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--primary)}
+.mode-pick button.sel .cur{background:var(--on-secondary-container)}
+.mode-action{display:flex;margin:0 0 14px}
+.mode-action .btn{flex:1;height:44px;border-radius:22px;font-weight:600}

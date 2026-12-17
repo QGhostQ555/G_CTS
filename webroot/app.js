@@ -71,7 +71,6 @@ const SWITCHES = [
   ['function', 'AdjIOScheduler', 'I/O 调度器', '选择并应用设备支持的块队列调度器；队列调优另行设置'],
   ['function', 'LaunchBoost', '应用启动加速', '启动应用时短暂提频，冷/热启动更快'],
   ['function', 'AffintySetter', '关键线程绑核', '对系统与传感器关键线程做亲和性绑定'],
-  ['function', 'DisableQcomGpu', '禁用 GPU Boost', '阻止高通 GPU boost 无序拉升频率'],
   ['function', 'CpuIdleScaling_Governor', '自定义 CPU 空闲调速器', '使用下方选择的 CPUIdle 调速器'],
 ];
 const HUES = [[205, '蓝'], [175, '青'], [145, '绿'], [95, '黄绿'], [40, '橙'], [345, '红'], [305, '紫'], [265, '靛']];
@@ -111,6 +110,45 @@ function sh(cmd, ms = 20000) {
 }
 const b64 = s => btoa(unescape(encodeURIComponent(s)));
 const shQuote = s => `'${String(s).replace(/'/g, "'\\''")}'`;
+function sanitizeConfig(text) {
+  const eol = String(text).includes('\r\n') ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/).filter(line =>
+    !/^\s*(?:GpuIdleTimerMs|GpuMinFreq|GpuMaxFreq)\s*=/.test(line));
+  let section = '';
+  for (let i = 0; i < lines.length; i++) {
+    const header = lines[i].trim().match(/^\[([^\]]+)\]$/);
+    if (header) { section = header[1]; continue; }
+    if ((section === 'function' && /^\s*DisableQcomGpu\s*=/.test(lines[i])) ||
+        (section === 'Other' && /^\s*AdjQcomBus_dcvs\s*=/.test(lines[i])))
+      lines[i] = lines[i].replace(/=.*/, '= false');
+  }
+  const ensureFalse = (target, key) => {
+    let start = -1;
+    let end = lines.length;
+    for (let i = 0; i < lines.length; i++) {
+      const header = lines[i].trim().match(/^\[([^\]]+)\]$/);
+      if (!header) continue;
+      if (start >= 0) { end = i; break; }
+      if (header[1] === target) start = i;
+    }
+    if (start < 0) {
+      if (lines.length && lines[lines.length - 1] !== '') lines.push('');
+      lines.push(`[${target}]`, `${key} = false`);
+      return;
+    }
+    const keyPattern = new RegExp(`^\\s*${key}\\s*=`);
+    for (let i = start + 1; i < end; i++) {
+      if (keyPattern.test(lines[i])) {
+        lines[i] = lines[i].replace(/=.*/, '= false');
+        return;
+      }
+    }
+    lines.splice(end, 0, `${key} = false`);
+  };
+  ensureFalse('function', 'DisableQcomGpu');
+  ensureFalse('Other', 'AdjQcomBus_dcvs');
+  return lines.join(eol);
+}
 const real = {
   async info() {
     const r = await sh(`S=/sys/devices/system/cpu
@@ -158,63 +196,7 @@ IDLE_CURRENT=$(cat "$IDLE_NODE" 2>/dev/null)
 IDLE_WRITABLE=0
 [ -n "$IDLE_AVAILABLE" ] && [ -w "$IDLE_NODE" ] && IDLE_WRITABLE=1
 echo "IDLE|$IDLE_AVAILABLE|$IDLE_CURRENT|$IDLE_WRITABLE"
-cfg_value() {
-  awk -v section="[$1]" -v key="$2" '
-    $0 == section { inside=1; next }
-    /^\\[/ { inside=0 }
-    inside && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
-      sub(/^[^=]*=[[:space:]]*/, "")
-      gsub(/["\\r]/, "")
-      gsub(/[[:space:]]+$/, "")
-      print
-      exit
-    }
-  ' "$3"
-}
-BUS_NODES=0
-BUS_SUPPORTED=1
-for key in CPUllccmin CPUllccmax CPUddrmin CPUddrmax; do
-  node=$(cfg_value Bus_dcvs "$key" ${SD}/config.ini)
-  if [ -n "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
-    BUS_NODES=$((BUS_NODES + 1))
-  else BUS_SUPPORTED=0
-  fi
-done
-[ "$BUS_NODES" -eq 4 ] || BUS_SUPPORTED=0
-echo "BUS|$BUS_SUPPORTED|$BUS_NODES"
-GPU=/sys/class/kgsl/kgsl-3d0/idle_timer
-if [ -s "$SD/gpu_idle_timer.unsupported" ]; then
-  echo "GPU|rejected|$(cat "$SD/gpu_idle_timer.unsupported")"
-elif [ -e "$GPU" ]; then
-  if [ -r "$GPU" ] && [ -w "$GPU" ]; then echo "GPU|supported"
-  elif [ -r "$GPU" ]; then echo "GPU|unwritable"
-  else echo "GPU|unreadable|"
-  fi
-else echo "GPU|unsupported|"
-fi
-GPU_DEV=/sys/class/kgsl/kgsl-3d0/devfreq
-GPU_FREQS=""
-GPU_FREQ_COUNT=0
-for f in $(cat "$GPU_DEV/available_frequencies" 2>/dev/null); do
-  case "$f" in ''|*[!0-9]*) continue ;; esac
-  GPU_FREQS="$GPU_FREQS $f"
-  GPU_FREQ_COUNT=$((GPU_FREQ_COUNT + 1))
-done
-GPU_MIN="$GPU_DEV/min_freq"
-GPU_MAX="$GPU_DEV/max_freq"
-GPU_CURRENT_VALUE=$(cat "$GPU_DEV/cur_freq" 2>/dev/null)
-GPU_MIN_VALUE=$(cat "$GPU_MIN" 2>/dev/null)
-GPU_MAX_VALUE=$(cat "$GPU_MAX" 2>/dev/null)
-case "$GPU_MIN_VALUE:$GPU_MAX_VALUE" in *[!0-9:]*|:*|*:) GPU_RANGE_VALID=0 ;; *) GPU_RANGE_VALID=1 ;; esac
-if [ "$GPU_FREQ_COUNT" -gt 1 ] && [ "$GPU_RANGE_VALID" = 1 ] &&
-   [ -r "$GPU_MIN" ] && [ -w "$GPU_MIN" ] &&
-   [ -r "$GPU_MAX" ] && [ -w "$GPU_MAX" ]; then
-  echo "GPUF|supported|$GPU_CURRENT_VALUE|$GPU_MIN_VALUE|$GPU_MAX_VALUE|\${GPU_FREQS# }"
-elif [ -e "$GPU_MIN" ] || [ -e "$GPU_MAX" ]; then
-  echo "GPUF|unavailable||||"
-else
-  echo "GPUF|unsupported||||"
-fi`);
+`);
     return r.stdout;
   },
   async live() {
@@ -222,11 +204,13 @@ fi`);
 for p in $S/policy*; do [ -d "$p" ] || continue; n=\${p##*policy}; echo "L|$n|$(cat $p/scaling_cur_freq)|$(cat $p/scaling_max_freq)|$(cat $p/scaling_governor)"; done
 echo "M|$(cat ${SD}/config.txt 2>/dev/null)"
 echo "B|$(cat /sys/class/power_supply/battery/capacity)|$(cat /sys/class/power_supply/battery/temp)|$(cat /sys/class/power_supply/battery/status)"
-echo "D|$(pidof MW_CpuSpeedController)"`, 8000);
+echo "D|$(pidof MW_CpuSpeedController)"
+echo "SC|$(getprop debug.tracing.screen_state 2>/dev/null)|$(cut -d'|' -f1 ${SD}/screen_prev_mode 2>/dev/null)"`, 8000);
     return r.stdout;
   },
   async readConfig() { const r = await sh(`cat ${SD}/config.ini`); return r.errno === 0 && r.stdout ? r.stdout : null; },
   async writeConfig(text) {
+    text = sanitizeConfig(text);
     const n = new TextEncoder().encode(text).length;
     const r = await sh(`cd ${SD} && echo '${b64(text)}' | base64 -d > config.ini.tmp && [ -s config.ini.tmp ] && cp -f config.ini config.ini.last 2>/dev/null; mv -f config.ini.tmp config.ini && echo size=$(wc -c < config.ini)`);
     return r.errno === 0 && /size=\d+/.test(r.stdout);
@@ -235,31 +219,53 @@ echo "D|$(pidof MW_CpuSpeedController)"`, 8000);
     const r = await sh(`sh /data/powercfg.sh '${m}'`);
     const lines = (r.stdout || '').trim().split('\n').filter(Boolean);
     const modeLine = lines.find(line => line.startsWith('MODE|'));
-    const gpuLine = lines.find(line => line.startsWith('GPU|'));
-    const gpuFreqLine = lines.find(line => line.startsWith('GPUF|'));
     const fields = modeLine ? modeLine.split('|') : [];
     return {
       requested: r.errno === 0 && fields[1] === m && fields[2] === 'written',
-      gpu: gpuLine ? gpuLine.slice(4) : '',
-      gpuFreq: gpuFreqLine ? gpuFreqLine.slice(5) : '',
       error: r.stderr || (r.errno ? `powercfg.sh exit ${r.errno}` : ''),
     };
   },
-  async applyGpu() {
-    const r = await sh(`sh ${MOD}/vtools/powercfg.sh apply_gpu`);
-    const line = (r.stdout || '').split('\n').find(entry => entry.startsWith('GPUF|'));
-    return { result: line ? line.slice(5) : '', error: r.stderr || (r.errno ? `powercfg.sh exit ${r.errno}` : '') };
-  },
-  async readLog() { return (await sh(`tail -n 400 ${SD}/log.txt 2>/dev/null`)).stdout; },
-  async clearLog() { return (await sh(`: > ${SD}/log.txt`)).errno === 0; },
+  async readLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`tail -n 400 ${SD}/${f} 2>/dev/null`)).stdout; },
+  async clearLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`: > ${SD}/${f}`)).errno === 0; },
   async backup() { const r = await sh(`n=config.ini.bak.$(date +%Y%m%d-%H%M%S); cp -f ${SD}/config.ini ${SD}/$n && echo $n`); return r.errno === 0 ? r.stdout.trim() : null; },
   async backups() { return (await sh(`ls -t ${SD} 2>/dev/null | grep -E '^config\\.ini\\.(bak\\.[0-9-]+|last)$'`)).stdout.split('\n').filter(Boolean); },
-  async restore(name) { if (!/^config\.ini\.(bak\.[0-9-]+|last)$/.test(name)) return false; return (await sh(`cp -f ${SD}/${name} ${SD}/config.ini`)).errno === 0; },
+  async restore(name) {
+    if (!/^config\.ini\.(bak\.[0-9-]+|last)$/.test(name)) return false;
+    const r = await sh(`cat ${SD}/${name}`);
+    return r.errno === 0 && !!r.stdout && await real.writeConfig(r.stdout);
+  },
   async restoreDefault() { return (await sh(`cp -f ${MOD}/config.default.ini ${SD}/config.ini`)).errno === 0; },
   async restart() {
     const r = await sh(`sh ${MOD}/vtools/restart.sh`, 20000);
     const running = r.errno === 0 && (r.stdout || '').trim().split('\n').includes('running');
     return { running, error: running ? '' : (r.stderr || r.stdout || `restart.sh exit ${r.errno}`) };
+  },
+  async extras() {
+    const r = await sh(`SD=${SD}
+EN=1
+if [ -r "$SD/screen_aware.conf" ]; then
+  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/screen_aware.conf" | tr -d ' "\\r' | head -n1)
+  case "$V" in false|FALSE|False|0|off|no) EN=0 ;; esac
+fi
+PID=$(cat "$SD/screen_aware.pid" 2>/dev/null)
+AL=0
+case "$PID" in ''|*[!0-9]*) ;; *) kill -0 "$PID" 2>/dev/null && AL=1 ;; esac
+echo "SA|$EN|$AL|$(cat "$SD/screen_state.last" 2>/dev/null)|$(cut -d'|' -f1 "$SD/screen_prev_mode" 2>/dev/null)"
+SNAP="$SD/snapshot/sysfs.snap"
+if [ -s "$SNAP" ]; then
+  N=$(awk '!/^#/ && NF {n++} END {print n+0}' "$SNAP")
+  T=$(sed -n 's/^# taken_at=//p' "$SNAP" | head -n1)
+  B=$(sed -n 's/^# boot_id=//p' "$SNAP" | head -n1)
+  echo "SNAP|1|$N|$T|$B"
+else
+  echo "SNAP|0|0||"
+fi`, 8000);
+    return r.stdout;
+  },
+  async setScreenAware(on) {
+    const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\nenabled=${on ? 'true' : 'false'}\n`;
+    const r = await sh(`mkdir -p ${SD} && echo '${b64(text)}' | base64 -d > ${SD}/screen_aware.conf`);
+    return r.errno === 0;
   },
 };
 
@@ -304,7 +310,8 @@ class Ini {
 const S = {
   info: null, ini: null, mode: 'balance', running: false, demo: false, ready: false, error: null,
   page: 'home', tab: 'mode', edit: 'balance', live: null, busy: false, saving: false,
-  logs: null, logLv: 'ALL', logQ: '', open: { freq: true }, gpuApply: null, gpuFreqApply: null,
+  logs: null, logLv: 'ALL', logQ: '', logSrc: 'daemon', open: { freq: true },
+  extras: null,
   clusters: [], profile: '', soc: null,
 };
 
@@ -318,8 +325,7 @@ function parseInfo(t) {
   const o = {
     prop: {}, mod: {}, pol: {}, ios: [], idle: [],
     ioc: { queues: 0, scheduler: false, tuning: false, tuned: 0 },
-    idleWritable: false, bus: { supported: false, nodes: 0 }, gpu: { status: 'unknown' },
-    gpuFreq: { status: 'unknown', current: 0, min: 0, max: 0, freqs: [] },
+    idleWritable: false,
   };
   t.split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
@@ -334,12 +340,6 @@ function parseInfo(t) {
       o.idleCurrent = (f[2] || '').trim();
       o.idleWritable = f[3] === '1';
     }
-    else if (f[0] === 'BUS') o.bus = { supported: f[1] === '1', nodes: +f[2] || 0 };
-    else if (f[0] === 'GPU') o.gpu = { status: f[1] || 'unknown', detail: f[2] || '' };
-    else if (f[0] === 'GPUF') o.gpuFreq = {
-      status: f[1] || 'unknown', current: +f[2] || 0, min: +f[3] || 0, max: +f[4] || 0,
-      freqs: (f[5] || '').trim().split(/\s+/).filter(x => /^\d+$/.test(x)).map(Number).sort((a, b) => a - b),
-    };
   });
   if (!o.ioc.scheduler) o.ios = [];
   if (!o.idleWritable) o.idle = [];
@@ -399,16 +399,41 @@ function buildContext() {
 }
 const capOf = (m, c) => +S.ini.get(m, c.key + 'CoreMaxFreq', 0);
 function parseLive(t) {
-  const o = { pol: {}, mode: null, bat: null, pid: '' };
+  const o = { pol: {}, mode: null, bat: null, pid: '', screen: null };
   t.split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
     if (f[0] === 'L') o.pol[+f[1]] = { cur: +f[2] || 0, max: +f[3] || 0, gov: f[4] };
     else if (f[0] === 'M') o.mode = (f[1] || '').trim();
     else if (f[0] === 'B') o.bat = { cap: +f[1], temp: +f[2] / 10, st: f[3] };
     else if (f[0] === 'D') o.pid = (f[1] || '').trim();
+    else if (f[0] === 'SC') o.screen = { raw: (f[1] || '').trim(), prev: (f[2] || '').trim() };
   });
   return o;
 }
+function parseExtras(t) {
+  const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', snapExists: false, snapCount: 0, snapAt: '', snapBoot: '' };
+  String(t || '').split('\n').forEach(ln => {
+    const f = ln.replace(/\r/g, '').split('|');
+    if (f[0] === 'SA') {
+      o.screenEnabled = f[1] !== '0';
+      o.watcherAlive = f[2] === '1';
+      o.state = (f[3] || '').trim();
+      o.prev = (f[4] || '').trim();
+    } else if (f[0] === 'SNAP') {
+      o.snapExists = f[1] === '1';
+      o.snapCount = +f[2] || 0;
+      o.snapAt = (f[3] || '').trim();
+      o.snapBoot = (f[4] || '').trim();
+    }
+  });
+  return o;
+}
+const fmtTime = s => {
+  const d = new Date((+s || 0) * 1000);
+  if (isNaN(d.getTime()) || !+s) return '';
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
 
 /* ───────── 弹层、Toast（返回键可关闭） ───────── */
 const layers = [];
@@ -469,9 +494,8 @@ function fSlider({ s, k, label, sub, min, max, step = 1, unit = '', t = 'sl', c 
     </button>
     <div class="legend"><span>${lo}</span><span>${hi}</span></div></div>`;
 }
-const fmtStop = (f, kind, html) => kind === 'GPU'
-  ? (f === 0 ? '自动' : html ? `${(f / 1e9).toFixed(2)}<u>GHz</u>` : `${(f / 1e9).toFixed(2)} GHz`)
-  : (kind === 'Min' && f === 0) ? '不限制' : (html ? `${fmtG(f)}<u>GHz</u>` : `${fmtG(f)} GHz`);
+const fmtStop = (f, kind, html) =>
+  (kind === 'Min' && f === 0) ? '不限制' : (html ? `${fmtG(f)}<u>GHz</u>` : `${fmtG(f)} GHz`);
 const stopsFor = (c, kind) => { const f = S.clusters[c].freqs; return kind === 'Min' ? [0, ...f] : f; };
 function fSelect(s, k, label, opts, sub) {
   const cur = S.ini.get(s, k);
@@ -495,10 +519,6 @@ async function openPicker(s, k, label, opts) {
   }
 }
 function sliderChoices(d) {
-  if (d.kind === 'GPU') return String(d.stops || '').split(',').filter(Boolean).map(Number).map(v => ({
-    value: String(v),
-    label: fmtStop(v, 'GPU', false),
-  }));
   if (d.kind) return stopsFor(+d.c, d.kind).map(v => ({
     value: String(v),
     label: d.kind === 'Min' && v === 0 ? '不限制' : `${fmtG(v)} GHz`,
@@ -575,6 +595,7 @@ function renderHome() {
     <div class="row"><div class="grow"><div class="name">${esc(soc)}</div><div class="soc">${esc([pr.soc, pr.dev, pr.and && 'Android ' + pr.and].filter(Boolean).join(' · '))}</div></div></div>
     <div class="big">${ic(m.icon)}<div><div class="lbl">当前模式</div><div class="mname" data-hero-name>${m.name}</div></div></div>
   </section>
+  ${S.live?.screen?.prev && MID[S.live.screen.prev] && S.mode === 'powersave' ? `<div class="note">${ic('leaf')}<div class="grow"><b>息屏自动省电中</b><div>已切到省电档，亮屏后将恢复「${esc(MID[S.live.screen.prev].name)}」。</div></div></div>` : ''}
   <h2 class="sec">切换模式</h2>
   <div class="mode-grid" role="radiogroup" aria-label="调度模式">${MODES.map(x => `
     <button class="mode-card mode press" style="--mh:${x.hue}" role="radio" aria-checked="${x.id === S.mode}" data-mode="${x.id}" ${S.busy ? 'disabled' : ''}>
@@ -631,11 +652,6 @@ async function setMode(id) {
     S.mode = prev; S.edit = prev; applyTheme(); renderHome();
     toast(`切换未写入：${result.error || '请确认模块已启用且接口可用'}`); return;
   }
-  const [gpuStatus = '', gpuDetail = ''] = String(result.gpu || '').split('|', 2);
-  S.gpuApply = gpuStatus ? { mode: id, status: gpuStatus, detail: gpuDetail } : null;
-  if (gpuStatus === 'unsupported') S.info.gpu = { status: 'rejected', detail: gpuDetail };
-  const [gpuFreqStatus = '', ...gpuFreqDetail] = String(result.gpuFreq || '').split('|');
-  S.gpuFreqApply = gpuFreqStatus ? { mode: id, status: gpuFreqStatus, detail: gpuFreqDetail.join('|') } : null;
   // 立刻按配置刷新模式上限（不等待 sysfs）
   renderHome(); renderTune(); tickPaint();
   const checks = [250, 450, 700, 1000];
@@ -665,10 +681,8 @@ async function setMode(id) {
     const lower = measured.filter(x => x.actual < x.expected).length;
     cpuResult = `上限校验通过 ${measured.length}/${measured.length}${lower ? `（${lower} 簇受更低系统上限约束）` : ''}`;
   }
-  const gpuResult = result.gpu ? `；GPU ${result.gpu.replace('|', '：')}` : '；GPU 状态未返回';
-  const gpuFreqResult = result.gpuFreq ? `；GPU 频率 ${result.gpuFreq.replace('|', '：')}` : '';
   const commandWarning = result.error ? `；提示 ${result.error}` : '';
-  toast(`${MID[id].name}：模式已写入；${cpuResult}${gpuResult}${gpuFreqResult}${commandWarning}`, { t: '撤销', fn: () => setMode(prev) });
+  toast(`${MID[id].name}：模式已写入；${cpuResult}${commandWarning}`, { t: '撤销', fn: () => setMode(prev) });
 }
 
 /* ───────── 调校页 ───────── */
@@ -679,7 +693,7 @@ function renderTune() {
 }
 function modeTab() {
   const m = S.edit, I = S.ini;
-  const chips = MODES.map(x => `<button class="chip press ${x.id === m ? 'sel' : ''}" data-edit="${x.id}">${ic(x.icon)}${x.name}${x.id === S.mode ? ' · 当前' : ''}</button>`).join('');
+  const chips = MODES.map(x => `<button class="press ${x.id === m ? 'sel' : ''}" data-edit="${x.id}" aria-pressed="${x.id === m}">${ic(x.icon)}<span>${x.name}</span>${x.id === S.mode ? '<i class="cur" aria-label="当前生效模式"></i>' : ''}</button>`).join('');
   const freq = S.clusters.map((c, i) => c.freqs.length ? fSlider({ s: m, k: c.key + 'CoreMaxFreq', t: 'fq', c: i, kind: 'Max', stops: c.freqs,
       label: c.name, sub: `cpu${c.cpus}${c.arch ? ' · ' + c.arch : ''}`,
       ticks: [] })
@@ -699,61 +713,13 @@ function modeTab() {
   const g = k => I.get(m, k);
   const usum = `前台应用 ${g('UclampTopAppMin')}–${g('UclampTopAppMax')} · 前台 ${g('UclampForeGroundMin')}–${g('UclampForeGroundMax')} · 后台 ${g('UclampBackGroundMin')}–${g('UclampBackGroundMax')}`;
   const mins = S.clusters.filter(c => I.has(m, c.key + 'CoreMinFreq') && c.freqs.length).map((c, i) => fSlider({ s: m, k: c.key + 'CoreMinFreq', t: 'fq', c: S.clusters.indexOf(c), kind: 'Min', stops: [0, ...c.freqs], label: c.name + ' 频率下限' })).join('');
-  const busKeys = ['CPUllccmin','CPUllccmax','CPUddrmin','CPUddrmax'];
-  const hasBusConfig = busKeys.every(k => I.has('Bus_dcvs', k)) && busKeys.some(k => I.has(m, k));
-  const busFields = busKeys.filter(k => I.has(m, k)).map(k => [k, ({CPUllccmin:'LLCC 最低频率',CPUllccmax:'LLCC 最高频率',CPUddrmin:'DDR 最低频率',CPUddrmax:'DDR 最高频率'})[k]])
-    .map(([k, label]) => fNum(m, k, label, 'Hz · 0=自动', 0, 10000000000)).join('');
-  const gpuFreq = S.info.gpuFreq || {};
-  const gpuFreqConfigured = I.has(m, 'GpuMinFreq') && I.has(m, 'GpuMaxFreq');
-  const gpuFreqStops = [...new Set([0, ...(gpuFreq.freqs || [])])];
-  const gpuFreqFields = gpuFreqConfigured && gpuFreq.status === 'supported' && gpuFreqStops.length > 1
-    ? fSlider({ s: m, k: 'GpuMinFreq', label: 'GPU 最低频率', sub: '0=自动 · 系统温控仍可进一步限频', kind: 'GPU', stops: gpuFreqStops }) +
-      fSlider({ s: m, k: 'GpuMaxFreq', label: 'GPU 最高频率', sub: '0=自动 · 仅限制上限，不锁定当前频率', kind: 'GPU', stops: gpuFreqStops })
-    : '';
-  const gpuFreqApply = S.gpuFreqApply?.mode === m ? S.gpuFreqApply : null;
-  const gpuFreqStatus = !gpuFreqConfigured
-    ? '当前配置未定义 GPU 频率项。'
-    : gpuFreq.status === 'supported' && gpuFreqStops.length > 1
-      ? `检测到 KGSL devfreq；当前 ${gpuFreq.current ? (gpuFreq.current / 1e9).toFixed(2) + ' GHz' : '未知'}，范围 ${gpuFreq.min ? (gpuFreq.min / 1e9).toFixed(2) + ' GHz' : '自动'}–${gpuFreq.max ? (gpuFreq.max / 1e9).toFixed(2) + ' GHz' : '自动'}。${gpuFreqApply ? ` 最近应用：${gpuFreqApply.status}${gpuFreqApply.detail ? ` · ${gpuFreqApply.detail}` : ''}` : '更改后保存并应用。'}`
-      : gpuFreq.status === 'unavailable'
-        ? '检测到 KGSL devfreq，但可用频点或可读写上下限接口不完整；不提供调节。'
-        : '本机未提供可验证的 KGSL GPU 频率上下限接口；不提供调节。';
-  const gpuFreqHint = `<p class="hint">${esc(gpuFreqStatus)}</p>`;
-  const gpuConflict = I.get('function', 'DisableQcomGpu') === 'true' &&
-    (Number(I.get(m, 'GpuMinFreq', 0)) > 0 || Number(I.get(m, 'GpuMaxFreq', 0)) > 0);
-  return `<div class="chips">${chips}</div>
-  ${m !== S.mode ? `<button class="btn tonal press" style="margin-bottom:12px" data-mode="${m}">设为当前模式</button>` : ''}
+  return `<div class="mode-pick" role="tablist" aria-label="选择要调校的模式">${chips}</div>
+  ${m !== S.mode ? `<div class="mode-action"><button class="btn filled press" data-mode="${m}">${ic('check')}设为当前模式 · ${MID[m].name}</button></div>` : ''}
   ${card('freq', '频率上限', sum + ' GHz', (m === 'fast' ? '<p class="hint">极速档安装时按设备可读取的最高频点自动校准；信息不可读时保留配置值。</p>' : '') + freq)}
   ${card('gov', '调速器与响应', gv, gov)}
   ${card('uclamp', '负载约束 (uclamp)', usum,
     uc('前台应用', 'UclampTopAppMin', 'UclampTopAppMax') + fSwitch(m, 'UclampTopApplatency_sensitive', '前台应用延迟敏感', '优先低延迟唤醒，更跟手但更耗电', '1', '0') +
     uc('前台', 'UclampForeGroundMin', 'UclampForeGroundMax') + uc('后台', 'UclampBackGroundMin', 'UclampBackGroundMax'))}
-  ${card('gpu-freq', 'GPU 频率范围', gpuFreq.status === 'supported' ? '按设备可用 OPP 选择' : '设备能力检测', gpuFreqHint +
-    (gpuConflict ? '<p class="hint">当前已启用“禁用 GPU Boost”，与 GPU 频率上下限控制冲突；请先关闭该功能。</p>' : '') + gpuFreqFields)}
-  ${(() => {
-    const gpu = S.info.gpu || {};
-    const configured = I.has(m, 'GpuIdleTimerMs');
-    const lastApply = S.gpuApply?.mode === m ? S.gpuApply : null;
-    let status;
-    if (lastApply?.status === 'failed') status = `节点可读写，但本档应用失败：${lastApply.detail}`;
-    else if (lastApply?.status === 'unavailable') status = `节点存在但不可读/写，未修改：${lastApply.detail}`;
-    else if (gpu.status === 'rejected' || lastApply?.status === 'unsupported')
-      status = `本次启动中内核未接受 idle_timer 写入：${gpu.detail || lastApply?.detail || '读回值没有变化'}；本次启动不再尝试，下次开机重新检测。`;
-    else if (lastApply) status = `本档最近应用结果：${lastApply.detail || lastApply.status}`;
-    else if (gpu.status === 'supported')
-      status = '检测到 KGSL idle_timer 节点且当前权限可读写；内核是否接受具体值以切档读回结果为准。';
-    else if (gpu.status === 'unwritable') status = '检测到 KGSL idle_timer，但节点不可写；不会尝试修改。';
-    else if (gpu.status === 'unreadable') status = '检测到 KGSL idle_timer 节点，但当前不可读；为避免误写，暂不提供调节。';
-    else if (gpu.status === 'unsupported') status = '本机未提供 KGSL idle_timer；不会尝试写入。';
-    else status = '尚未检测到 KGSL idle_timer 状态。';
-    const control = configured && gpu.status === 'supported' && lastApply?.status !== 'unsupported'
-      ? fSlider({ s: m, k: 'GpuIdleTimerMs', label: 'GPU 空闲保持时间', sub: 'ms · 0 表示恢复驱动原始值', min: 0, max: 1000, step: 25, unit: ' ms' })
-      : `<p class="hint">${esc(configured ? status : `${status} · 当前 SoC 配置未定义此项，不会改写。`)}</p>`;
-    return card('gpu-link', 'GPU / CPU 场景协同', status, control);
-  })()}
-  ${hasBusConfig ? card('bus-link', 'Qualcomm DDR / LLCC 联动',
-    S.info.bus.supported ? '已检测到配置引用的 4 个 devfreq 节点；实际是否接受写入仍以运行时为准。' : '不支持：配置所需 devfreq 节点缺失或不可读写，已隐藏频率调节项。',
-    S.info.bus.supported ? busFields : `<p class="hint">未应用本档总线频率值。</p>`) : ''}
   ${card('io', '存储与网络', '', fSwitch(m, 'ufsClkGate', 'UFS 时钟门控', '空闲时关闭 UFS 时钟省电，高负载档建议关闭') + fSwitch(m, 'NetWorkOpt', '网络优化', '降低网络收发延迟，略增功耗'))}
   ${mins ? card('min', '频率下限（高级）', '一般保持“不限制”', mins) : ''}`;
 }
@@ -766,7 +732,6 @@ function globalTab() {
   const io = S.info.ios;
   const idle = S.info.idle;
   const ioc = S.info.ioc;
-  const busSupported = S.info.bus.supported;
   const ioInvalid = I.get('function', 'AdjIOScheduler') === 'true' && (!io.length || !io.includes(I.get('IO_Settings', 'Scheduler')));
   const idleInvalid = I.get('function', 'CpuIdleScaling_Governor') === 'true' &&
     (!S.info.idleWritable || !idle.length || !idle.includes(I.get('CpuIdle', 'current_governor')));
@@ -781,11 +746,6 @@ function globalTab() {
     : `<div class="fld"><div class="lbl">I/O 队列优化<small>${!ioc.scheduler ? '不支持：没有所有队列共同支持且可写的 I/O scheduler，开关已隐藏。' : '不支持：缺少可读写的 iostats / nomerges 节点，开关已隐藏。'}</small></div></div>`;
   const idleField = idle.length && S.info.idleWritable ? fSelect('CpuIdle', 'current_governor', 'CPU 空闲调速器', idle, idleHint) :
     `<div class="fld"><div class="lbl">CPU 空闲调速器<small>${esc(idleHint)}</small></div></div>`;
-  const busField = S.profile?.startsWith('SDM')
-    ? busSupported
-      ? fSwitch('Other', 'AdjQcomBus_dcvs', 'Qualcomm DDR/LLCC 总线联动', '配置节点可读写；实际值是否应用仍以运行时写入结果为准。')
-      : `<div class="fld"><div class="lbl">Qualcomm DDR/LLCC 总线联动<small>不支持：配置所需 devfreq 节点未全部检测到或不可读写；开关已隐藏。</small></div></div>`
-    : '';
   const grp = [['top_app', '前台应用'], ['foreground', '前台'], ['restricted', '受限'], ['system_background', '系统后台'], ['background', '后台']]
     .filter(x => I.has('Cpuset', x[0])).map(x => fCores('Cpuset', x[0], x[1])).join('');
   const topo = S.clusters.map(c => `${c.name} ${c.cpus}`).join(' · ');
@@ -794,7 +754,7 @@ function globalTab() {
     fSlider({ s: 'LaunchBoost', k: 'FreqMulti', label: '频率倍数', min: 1, max: 2, step: 0.05, dec: 2, unit: '×' }) +
     fSlider({ s: 'LaunchBoost', k: 'UclampTopAppBoostMin', label: '前台应用 uclamp 下限', min: 0, max: 100, unit: '%' }), { open: true }) : ''}
   ${card('cpuset', '核心分组 (cpuset)', '决定各类进程可使用哪些核心', grp + `<p class="hint" style="margin-top:8px">${esc(topo)}</p>`)}
-  ${card('io2', 'I/O 与空闲', '', ioField + ioTuneField + idleField + busField)}
+  ${card('io2', 'I/O 与空闲', '', ioField + ioTuneField + idleField)}
   ${card('eas', 'CFS / EAS 参数（高级）', '一般无需改动', I.keys('EasSchedulerValue').map(k => fNum('EasSchedulerValue', k, k, '', 0, 100000000)).join(''))}`;
 }
 
@@ -838,61 +798,19 @@ async function save() {
       (!S.info.idleWritable || !S.info.idle.length || !S.info.idle.includes(S.ini.get('CpuIdle', 'current_governor')))) {
     toast('CPU 空闲调速器配置在本机不可用；请选择设备支持项或关闭该功能。'); return;
   }
-  if (S.ini.get('Other', 'AdjQcomBus_dcvs') === 'true' && !S.info.bus.supported) {
-    toast('Qualcomm DDR/LLCC devfreq 节点在本机不可用；请关闭该功能后再保存。'); return;
-  }
-  const gpuFreq = S.info.gpuFreq || {};
-  for (const mode of MODES) {
-    const minKey = 'GpuMinFreq', maxKey = 'GpuMaxFreq';
-    if (!S.ini.has(mode.id, minKey) && !S.ini.has(mode.id, maxKey)) continue;
-    const minText = S.ini.get(mode.id, minKey, '0'), maxText = S.ini.get(mode.id, maxKey, '0');
-    if (!/^\d+$/.test(minText) || !/^\d+$/.test(maxText)) {
-      toast(`${mode.name} GPU 频率必须为非负整数 Hz。`); return;
-    }
-    const min = Number(minText), max = Number(maxText);
-    if ((min || max) && gpuFreq.status !== 'supported') {
-      toast('本机没有可验证且可写的 GPU 频率接口；不能保存非自动 GPU 频率。'); return;
-    }
-    if (gpuFreq.status === 'supported' &&
-        ((min && !gpuFreq.freqs.includes(min)) || (max && !gpuFreq.freqs.includes(max)))) {
-      toast(`${mode.name} GPU 频率不在设备可用 OPP 列表中，请重新选择。`); return;
-    }
-    if (min && max && min > max) {
-      toast(`${mode.name} GPU 最低频率不能高于最高频率。`); return;
-    }
-    if (S.ini.get('function', 'DisableQcomGpu') === 'true' && (min || max)) {
-      toast('“禁用 GPU Boost”与 GPU 频率上下限控制互相冲突；请关闭 GPU Boost 开关或将 GPU 频率设为自动。'); return;
-    }
-  }
-  const gpuFreqChanged = S.ini.changes().some(change =>
-    change.key === 'GpuMinFreq' || change.key === 'GpuMaxFreq');
   S.saving = true; renderDirty();
   try {
-    const text = S.ini.toString();
+    const text = sanitizeConfig(S.ini.toString());
     const ok = await api.writeConfig(text);
     if (!ok) { toast('保存失败：无法写入 config.ini'); return; }
-    S.ini.commit(); S.iniText = text;
+    S.ini = new Ini(text); S.ini.commit(); S.iniText = text;
     let restartResult;
     try { restartResult = await api.restart(); }
     catch (e) { restartResult = { running: false, error: String(e) }; }
-    let gpuFreqResult = '';
-    if (gpuFreqChanged) {
-      try {
-        const applied = await api.applyGpu();
-        gpuFreqResult = applied.result;
-        const [status = '', ...detail] = String(applied.result || '').split('|');
-        S.gpuFreqApply = status ? { mode: S.mode, status, detail: detail.join('|') } :
-          { mode: S.mode, status: 'failed', detail: applied.error || '没有收到应用结果' };
-      } catch (e) {
-        gpuFreqResult = `failed|${String(e)}`;
-        S.gpuFreqApply = { mode: S.mode, status: 'failed', detail: String(e) };
-      }
-    }
     S.running = restartResult.running;
     paintConn(); renderDirty(); rerenderAll();
-    const gpuMessage = gpuFreqChanged ? `；GPU 频率 ${gpuFreqResult ? gpuFreqResult.replace('|', '：') : '应用结果未知'}` : '';
-    toast((restartResult.running ? '已保存并应用' :
-      `已保存，但守护进程重启失败${restartResult.error ? `：${restartResult.error}` : ''}`) + gpuMessage);
+    toast(restartResult.running ? '已保存并应用' :
+      `已保存，但守护进程重启失败${restartResult.error ? `：${restartResult.error}` : ''}`);
     setTimeout(pollLive, 600);
     setTimeout(pollLive, 1500);
   } catch (e) {
@@ -917,11 +835,12 @@ function parseLog(t) {
   });
 }
 async function loadLog(scroll) {
-  S.logs = parseLog(await api.readLog()); if (S.page === 'log') { renderLog(); if (scroll) $('#main').scrollTop = 1e9; }
+  S.logs = parseLog(await api.readLog(S.logSrc)); if (S.page === 'log') { renderLog(); if (scroll) $('#main').scrollTop = 1e9; }
 }
 function renderLog() {
   const p = $('#page-log'); if (!S.ready || S.error) { p.innerHTML = ''; return; }
   if (!S.logs) { p.innerHTML = '<div class="skel" style="height:320px;border-radius:16px"></div>'; return; }
+  const svc = S.logSrc === 'service';
   const cnt = k => (k === 'ALL' ? S.logs.length : S.logs.filter(x => x.lv === k).length);
   const q = S.logQ.trim().toLowerCase();
   const rows = S.logs.filter(x => (S.logLv === 'ALL' || x.lv === S.logLv) && (!q || x.m.toLowerCase().includes(q)));
@@ -930,10 +849,15 @@ function renderLog() {
     <button class="icon-btn press" data-act="refreshlog" aria-label="刷新">${ic('refresh')}</button>
     <button class="icon-btn press" data-act="copylog" aria-label="复制">${ic('copy')}</button>
     <button class="icon-btn press" data-act="clearlog" aria-label="清空">${ic('trash')}</button></div>
+  <div class="chips" style="margin-bottom:12px">
+    <button class="chip press ${!svc ? 'sel' : ''}" data-logsrc="daemon">调度日志</button>
+    <button class="chip press ${svc ? 'sel' : ''}" data-logsrc="service">服务日志</button>
+  </div>
   <div class="chips" style="margin-bottom:12px">${LV.map(([k, n]) => `<button class="chip press ${S.logLv === k ? 'sel' : ''}" data-lv="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
   ${rows.length ? `<div class="logs mono">${rows.map(x => `<div class="ln ${x.lv}">${x.t ? `<time>${x.t.slice(0, 8)}</time>` : ''}<span>${esc(x.m)}</span></div>`).join('')}</div>`
-    : `<div class="empty">${ic('doc')}<div>${S.logs.length ? '没有符合条件的日志' : '暂无日志'}</div><div class="hint">${S.logs.length ? '' : '将日志级别调到 DEBUG 可记录更多细节'}</div></div>`}
-  <h2 class="sec">日志设置</h2>${card('lvl', '日志级别', S.ini.get('meta', 'loglevel'), fSelect('meta', 'loglevel', '记录级别', ['DEBUG', 'INFO', 'WARNING', 'ERROR'], '修改后需“保存并应用”'))}`;
+    : `<div class="empty">${ic('doc')}<div>${S.logs.length ? '没有符合条件的日志' : '暂无日志'}</div><div class="hint">${S.logs.length ? '' : (svc ? '服务日志记录开机服务、屏幕状态感知与快照还原事件' : '将日志级别调到 DEBUG 可记录更多细节')}</div></div>`}
+  ${svc ? `<p class="hint" style="margin-top:12px">服务日志记录开机服务、屏幕状态感知（[screen]）与快照还原事件；调度日志级别在下方设置。</p>`
+    : `<h2 class="sec">日志设置</h2>${card('lvl', '日志级别', S.ini.get('meta', 'loglevel'), fSelect('meta', 'loglevel', '记录级别', ['DEBUG', 'INFO', 'WARNING', 'ERROR'], '修改后需“保存并应用”'))}`}`;
   const qi = $('#q'); if (qi && S.keepFocus) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
 }
 
@@ -942,6 +866,17 @@ function renderSet() {
   const p = $('#page-set'); if (!S.ready || S.error) { p.innerHTML = ''; return; }
   const th = [['auto', '跟随系统', 'auto'], ['light', '浅色', 'sun'], ['dark', '深色', 'moon']];
   const dark = document.documentElement.classList.contains('dark');
+  const ex = S.extras;
+  const saOn = ex ? ex.screenEnabled : true;
+  const saBits = [];
+  if (ex) saBits.push(`监听${ex.watcherAlive ? '运行中' : '未运行'}`);
+  if (ex && ex.state === 'off') saBits.push('当前息屏');
+  else if (ex && ex.state === 'on') saBits.push('当前亮屏');
+  if (ex && ex.prev && MID[ex.prev]) saBits.push('待恢复' + MID[ex.prev].name);
+  const saSub = `息屏自动切省电、亮屏恢复原档位${saBits.length ? ' · ' + saBits.join(' · ') : ''}；开关立即生效，无需重启`;
+  const snapSub = ex && ex.snapExists
+    ? `已保存 ${ex.snapCount} 项原始值${ex.snapAt ? ' · ' + fmtTime(ex.snapAt) : ''}；异常退出与卸载时自动还原`
+    : '尚未生成；开机服务启动守护进程前自动采集，异常退出与卸载时自动还原';
   p.innerHTML = `
   <h2 class="sec">外观</h2>
   <section class="card"><div class="seg" role="radiogroup">${th.map(([k, n, i]) => `<button class="press ${prefs.theme === k ? 'on' : ''}" data-theme="${k}" role="radio" aria-checked="${prefs.theme === k}">${ic(i)}${n}</button>`).join('')}</div>
@@ -956,6 +891,11 @@ function renderSet() {
     <button class="item press" data-act="restore">${ic('history')}<div class="grow"><div class="t">从备份恢复</div><div class="s">选择备份或上次保存前的版本</div></div></button>
     <button class="item press" data-act="restoreDefault">${ic('undo')}<div class="grow"><div class="t">恢复出厂配置</div><div class="s">还原为模块为本机生成的默认档位</div></div></button>
     <button class="item press" data-act="restart">${ic('power')}<div class="grow"><div class="t">重启调度守护进程</div><div class="s">${S.running ? '当前运行中' : '当前未运行'}</div></div></button></section>
+  <h2 class="sec">附加功能</h2>
+  <section class="card" style="padding-top:4px;padding-bottom:4px">
+    <div class="item"><div class="grow"><div class="t">屏幕状态感知</div><div class="s">${esc(saSub)}</div></div><button class="switch" role="switch" aria-checked="${saOn}" data-act="togglescreen" aria-label="屏幕状态感知"></button></div>
+    <div class="item"><div class="grow"><div class="t">接管前原始状态快照</div><div class="s">${esc(snapSub)}</div></div></div>
+  </section>
   <h2 class="sec">关于</h2>
   <section class="card">
     <div class="kv"><span>模块</span><span>G_CTS ${esc(S.info.mod.ver || '')}</span></div>
@@ -985,9 +925,10 @@ function renderNav() {
 function showPage(id) {
   S.page = id; NAV.forEach(([k]) => { $('#page-' + k).hidden = k !== id; });
   renderNav(); $('#main').scrollTop = 0;
-  ({ home: () => { renderHome(); pollLive(); }, tune: renderTune, log: () => { S.logs ? renderLog() : loadLog(true); }, set: renderSet })[id]();
+  ({ home: () => { renderHome(); pollLive(); }, tune: renderTune, log: () => loadLog(true), set: () => { renderSet(); refreshExtras().then(() => { if (S.page === 'set') renderSet(); }); } })[id]();
 }
 function rerenderAll() { renderHome(); renderTune(); renderLog(); renderSet(); paintConn(); }
+async function refreshExtras() { try { S.extras = parseExtras(await api.extras()); } catch { /* 忽略读取失败，保持旧值 */ } }
 async function loadConfig() {
   const text = await api.readConfig(); if (!text) throw new Error('config');
   S.iniText = text; S.ini = new Ini(text); buildContext();
@@ -1006,7 +947,20 @@ async function doAct(a, el) {
     }
     case 'refreshlog': return loadLog(true);
     case 'copylog': { const t = (S.logs || []).map(x => `${x.t} ${x.lv} ${x.m}`).join('\n'); try { await navigator.clipboard.writeText(t); } catch { const ta = document.createElement('textarea'); ta.value = t; document.body.append(ta); ta.select(); document.execCommand('copy'); ta.remove(); } return toast('已复制日志'); }
-    case 'clearlog': if (await confirmD('清空日志？', '将清空 log.txt，此操作无法撤销。', '清空', true)) { await api.clearLog(); S.logs = []; renderLog(); toast('日志已清空'); } return;
+    case 'clearlog': {
+      const svc = S.logSrc === 'service';
+      if (await confirmD(svc ? '清空服务日志？' : '清空日志？', svc ? '将清空 service.log（含屏幕状态感知与快照记录），此操作无法撤销。' : '将清空 log.txt，此操作无法撤销。', '清空', true)) {
+        await api.clearLog(S.logSrc); S.logs = []; renderLog(); toast('日志已清空');
+      }
+      return;
+    }
+    case 'togglescreen': {
+      const next = !(S.extras ? S.extras.screenEnabled : true);
+      const ok = await api.setScreenAware(next);
+      if (!ok) return toast('写入 screen_aware.conf 失败');
+      await refreshExtras(); rerenderAll();
+      return toast(next ? '屏幕状态感知已开启' : '屏幕状态感知已关闭');
+    }
     case 'backup': { const n = await api.backup(); return toast(n ? '已备份：' + n.replace('config.ini.', '') : '备份失败'); }
     case 'restore': {
       const l = await api.backups(); if (!l.length) return toast('没有可用的备份');
@@ -1034,7 +988,7 @@ async function doAct(a, el) {
   }
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-nav],[data-mode],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-theme],[data-seed],[data-pref],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
+  const t = e.target.closest('[data-nav],[data-mode],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
   if (!t) return; const d = t.dataset;
   if (d.nav) showPage(d.nav);
   else if (d.mode) setMode(d.mode);
@@ -1043,6 +997,7 @@ document.addEventListener('click', e => {
   else if (d.edit) { S.edit = d.edit; renderTune(); }
   else if (d.act) doAct(d.act, t);
   else if (d.lv) { S.logLv = d.lv; renderLog(); }
+  else if (d.logsrc) { if (S.logSrc !== d.logsrc) { S.logSrc = d.logsrc; S.logs = null; renderLog(); loadLog(true); } }
   else if (d.theme) { prefs.theme = d.theme; savePrefs(); applyTheme(); renderSet(); }
   else if (d.seed) { prefs.seed = +d.seed; prefs.seedMode = false; savePrefs(); applyTheme(); renderSet(); }
   else if (d.pref) { prefs[d.pref] = !prefs[d.pref]; savePrefs(); applyTheme(); renderSet(); }
@@ -1073,6 +1028,7 @@ async function boot() {
     if (!Object.keys(S.info.pol).length) throw Object.assign(new Error('pol'), { d: '读取不到 CPU 频率信息，请确认已授予 root 权限。' });
     await loadConfig();
     const L = parseLive(await api.live()); S.live = L; S.running = !!L.pid;
+    await refreshExtras();
     S.mode = MID[L.mode] ? L.mode : 'balance'; S.edit = S.mode; S.ready = true;
   } catch (e) {
     S.error = { t: '无法读取模块配置', d: e.d || `未找到 ${SD}/config.ini。请确认模块已启用并重启一次手机，或重新刷入模块。` };

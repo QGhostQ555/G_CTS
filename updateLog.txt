@@ -1,3 +1,54 @@
+v6.1.36-Ghost
+- 安装/升级时将旧 service.log 归档为 service.log.old，新版本日志从干净状态开始，避免旧版 GPU/线程亲和/游戏线程规则等已移除功能的遗留日志混入排查。
+
+v6.1.35-Ghost
+- WebUI 调校页模式选择重新排版：四档改为 4 列等宽网格（图标+名称，右上角圆点标记当前生效档位，选中态高亮），「设为当前模式」改为带对勾图标的整行 filled 按钮并统一上下间距；styles.css 增加 .mode-pick / .mode-action 样式并更新缓存版本号。
+- 快照还原加固：写入节点失败时尝试临时 chmod 0644 后重试并恢复原权限（应对部分内核把 cpufreq/uclamp 节点设为 0444 的情况）；take 在 boot_id 缺失时保留已有快照，避免把已接管后的值误存为原始值（对应 SD870 日志中 327 项被 318 项覆盖、10 个节点 Permission denied 的现象）。
+
+v6.1.34-Ghost
+- 修复升级/重装失败：设备残留旧版 GPU 原值记录（gpu_idle_timer.orig / gpu_freq.orig）但 /data/powercfg.sh 已被旧版卸载脚本删除时，安装器原先直接 abort。
+- 新增 vtools/legacy_gpu_restore.sh：不依赖旧 /data/powercfg.sh 也能恢复 KGSL idle_timer 与 GPU devfreq 上下限（含读回校验、缺失节点视为无需恢复）。
+- customize.sh 优先用旧 /data/powercfg.sh（若仍含 restore_gpu 函数），否则回退内置恢复脚本；仍恢复失败时把原值记录改名 .orphaned 保留并继续安装，不再阻塞。
+- uninstall.sh 同步改用该回退恢复脚本，避免旧版遗留记录导致卸载阶段恢复失败。
+
+v6.1.33-Ghost
+- AffintySetter 全量开启（31 个配置 true）：绑定系统/传感器关键线程与 kswapd/logd/kcompactd/magiskd/zygiskd/init 到 0-2 核；如与其他绑核模块冲突可在 WebUI 关闭。
+- 增加更多 governor 参数：全部配置 ParamSchedPath3=hispeed_load（四档 95/90/80/70）；10 个 walt 配置 ParamSchedPath4=pl（四档 0/1/1/1），其余配置留空；hispeed_freq/target_loads 等频率/字符串参数因 G_CTS 单值 schema 未加入。
+- MTK8100/MTK1100 清理冗余第 3 簇（真实规格 4×A78+4×A55）：删除 Medium 重复块，改为 Small=p0、Big=p4，Big 值取原 Medium 值；并应用对应 P3 频率调整。
+- 应用剩余 A/B 频率优化：SDM888、SDM765G、SDM855、SDM8G3、SDM8Elite 按 mdocs 目标值下调；其余 21 个配置按文档比例带（PS 68% / BAL 80% / PERF 92%）归一，全部 31 个配置四档单调、待真机 A/B 复验。
+- DEEP_RESEARCH.md 增补第 7 节（v6.1.33 追加与全配置状态汇总），§3 矩阵同步为最新值。
+
+v6.1.32-Ghost
+- 联网核对 SoC 规格并修正配置：SDM7G3 按真实骁龙 7 Gen 3（SM7550/crow，1×A715 2.63G + 3×A715 2.4G + 4×A510 1.8G）重写簇映射（Medium policy4）与四档上限；SDM865 fast Big 3096000→2841600（2.84G）；SDM8G1 fast Big 2841600→2995200（3.0G）；customize.sh 增加 SM7550*/crow 映射。
+- 依据上游 MW_CpuTurboScheduler 文档启用/统一功能：31 个配置 LaunchBoost=true（启动时按当前模式上限 ×1.25 持续 BoostRateMs）；CpuIdleScaling_Governor=true（高通 qcom-cpu-lpm、联发科 menu，安装器按 available_governors 校验）；EasScheduler 全开（SDM865/870 由 false 改 true）；10 个 walt 配置 sched_wakeup_granularity_ns 统一 1500000。
+- DEEP_RESEARCH.md 增补「外部资料核查与 v6.1.32 追加打磨」章节（规格纠错、上游功能语义、暂不开启项与试点建议）。
+
+v6.1.31-Ghost
+- 全 31 个配置 uclamp 四档模板统一：省电 0-90/50/15、均衡 8-100/55/30、性能 15-100/65/35、极速 100-100/100/100，延迟敏感 0/1/1/1（SDM8G2 均衡/性能保留原调优值）；极速档 6 个配置的 FG/BG 约束与 SDM8G1+ FG min 一并修正。
+- 清除全部 CoreMinFreq 最低频率锁定（SDM765G、SDM7G2+、SDM8G2 共 13 处），与文档「四档不锁最低频」一致。
+- cpuset 修正：SDM7G2+/SDM7sG2 foreground 0-7→0-6；SDM8G2 system_background 2-3→1-2。
+- MTK9200 补全缺失的 [LaunchBoost] 段（1500/1.25/20）。
+- customize.sh：补 SDM7G3（SM7550*）与 MTK9200（mt6985 按 policy7 最高频区分 ≤3.1G）映射并更新 SUPPORTED_LIST；补 abort 兼容回退；安装前备份旧 config.ini 并保留最近 3 份。
+- service.sh：service.log >256KB / log.txt >1MB 时轮转为 .1，防止长期增长。
+- SUPPORTED_SOC.md 同步补 SDM7G3、MTK9200；新增 DEEP_RESEARCH.md（深度打磨报告与全 SoC 参数矩阵）。
+
+v6.1.30-Ghost
+- 全 SoC 配置规范化：31 个 conf 的 ufsClkGate 统一为 省电/均衡开、性能/极速关（TTFF）；16 个 rate_limit 全 0 的配置补齐 ParamSched1/2 四档标准值（down/up：PS 1000/1500、BAL 3000/500、PERF 6000/0、FAST 12000/0）。
+- 修复配置硬缺陷：MTK1100 balance ufsClkGate 非法值 truese；MTK8300/MTK8300Ultra balance MediumCoreMaxFreq 倒挂（2400000→2620000）；SDM750G performance MediumCoreMaxFreq 倒挂（1516800→1747200）；SDM7G3 balance UclampTopAppMin=100→10；MTK9200 ParamSched1/2 语义修正（原 up 2800/1500/1000/800、down 全 0 → down/up 标准值）。
+- SDM8G2 频率上限按 mdocs/sm8550 甜点/边际能效分档下调：省电 1351000/1542000/1542000/1562000，均衡 1794000/2046000/2046000/1721000，性能 2016000/2327000/2327000/2167000（极速不变）。
+- SDM660 频率上限按 mdocs/sdm660 实测能效下调：省电 1235000/1391000，均衡 1530000/1766000，性能 1751000/2031000（极速不变）。
+- 新增 SOC_OPTIMIZATION.md：31 个 SoC 的具体优化清单与实施状态。
+
+v6.1.29-Ghost
+- 新增屏幕状态感知（vtools/screen_aware.sh，开机服务启动）：息屏时若当前不是 powersave 则记录原档位并切到省电档，亮屏恢复；息屏期间用户手动改档（含手动切回 powersave）不覆盖；优先读 debug.tracing.screen_state，缺失时回退背光节点，读不到按亮屏处理；开关在 /sdcard/Android/MW_CpuSpeedController/screen_aware.conf（enabled=true/false，缺省开启，改完约 1 秒生效），日志写入 service.log 并带 [screen] 前缀。
+- 新增接管前原始状态快照与还原（vtools/snapshot.sh）：service.sh 在每次开机守护进程首次应用配置前保存 cpufreq / uclamp / cpuset / sched / I/O / CPUIdle 等原始 sysfs 值到 $SD/snapshot/sysfs.snap（同 boot_id 保留首次快照）；守护进程异常退出时先还原再切 balance 重试，开机服务退出/停止与卸载时还原；支持 take [--force] / restore [--quiet] / status 手动命令。
+- uninstall.sh 先停止屏幕感知、开机服务与守护进程再还原快照，避免卸载过程中被重新拉起或改写；快照还原存在失败项时保留 $SD/snapshot 供手动处理。
+- restart.sh 的独立启动回退路径补取快照并补启屏幕感知；开机服务启动屏幕感知前会清理残留的旧监听进程。
+- WebUI 设置页新增「附加功能」：屏幕状态感知开关（写 screen_aware.conf，立即生效）与接管前快照状态（项数/采集时间）；日志页新增「调度日志 / 服务日志」切换，可查看 [screen] 与 snapshot 记录；首页在息屏自动省电期间提示亮屏后将恢复的档位。
+- 移除 WebUI、模式接口、SoC 模板和安装检测中的 GPU 调节功能；升级时先尝试恢复旧版记录的 GPU 原值。
+- 移除 Qualcomm profile 中映射至 KGSL 的 DDR/LLCC devfreq 控制项，并在旧守护进程兼容配置中强制关闭对应开关。
+- 预编译守护进程的旧版 GPU Boost 兼容开关在安装、配置保存和启动时固定为关闭；其二进制仍未重编译验证。
+
 v6.1.28-Ghost
 - 修复 KGSL GPU 频率上下限写入后的即时读回过快导致误报失败、回滚再次读到旧值的问题；写入后最多等待 1 秒验证设备实际读回值。
 

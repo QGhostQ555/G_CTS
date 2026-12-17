@@ -4,16 +4,26 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 
 > **重要说明：**调度配置是设备级起点，不代表所有同 SoC 机型经过了相同测试。系统内核、厂商策略、温度、负载、其他调度工具都会影响结果。模块不关闭厂商温控，不锁定 CPU 最低频率，也不承诺安装后必然省电或提升性能。
 
-## 项目目标与功能边界
+## 功能总览
 
-- 提供 `powersave`（省电）、`balance`（均衡）、`performance`（性能）、`fast`（极速）四档。
-- 安装时读取设备实际 CPUFreq policy、CPU 映射、可用 OPP 与 governor，校准 SoC 配置，并移除设备不存在的 policy 映射。
-- `fast` 把实际识别到的各 CPU policy 最高可读取频点作为频率上限，前台应用 `uclamp.min=100`；它开放最高上限，不代表持续强制最高频，也不锁最低频。
-- WebUI 显示设备信息、CPU policy 实时频率与上限，以及设备提供的电量、温度等数据。
-- 调校页按模式设置 KGSL GPU 最低/最高频率；仅当设备导出可读写上下限和可用 OPP 列表时开放，未设置时恢复接管前的设备值。
-- 按设备实时 sysfs 能力决定是否开放 I/O scheduler、队列调优、CPUIdle 和 Qualcomm DDR/LLCC 等选项；能力检测不等于驱动最终接受写入。
-- WebUI 与 Scene 都可切换模式；共享模式状态文件，便于显示当前档位。
-- KGSL GPU idle timer 是可选能力。若内核接受写入才会生效；节点存在或权限可写不代表内核一定支持修改。
+| 功能 | 说明 |
+|---|---|
+| 四档模式 | `powersave`（省电）、`balance`（均衡）、`performance`（性能）、`fast`（极速），通过 `/data/powercfg.sh <mode>` 切换，写入 `$SD/config.txt` |
+| 安装期校准 | 识别 SoC 并选择 `conf/*.ini`；读取真实 CPUFreq policy、CPU 映射、OPP、可用 governor；频率目标按真机 OPP 向下吸附；移除设备不存在的 policy 映射；不支持的 governor 回退 `schedutil` |
+| 安装期能力探测 | 探测块设备队列 `scheduler`/`iostats`/`nomerges` 共同支持项、CPUIdle `available_governors` 与可写性；不满足的开关自动关闭并在 WebUI 隐藏 |
+| 配置备份 | 安装/升级前备份旧 `config.ini`（保留最近 3 份 `config.ini.bak.*`）；WebUI 保存时保留 `config.ini.last` |
+| 调度守护进程 | 预编译 `MW_CpuSpeedController` 监听 `config.txt`/`config.ini`，按当前档位写入 cpufreq 上限/下限/governor、uclamp、调速器参数、cpuset、EAS/CFS 参数、cgroup/stune、I/O、CPUIdle、UFS/网络开关等 |
+| 功能开关（`[function]`） | `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`LaunchBoost`、`AffintySetter`、`CpuIdleScaling_Governor`，默认配置全部开启 |
+| 启动加速 `LaunchBoost` | 应用切换时把当前档位各簇频率上限 ×`FreqMulti`（默认 1.25，受硬件上限约束）持续 `BoostRateMs`（1.2–1.5 秒），并抬高前台 `uclamp.min` 到 `UclampTopAppBoostMin` |
+| 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
+| 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关 `$SD/screen_aware.conf`（默认开启） |
+| 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
+| WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
+| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档并读取共享状态 |
+| 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动屏幕感知、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
+| 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
+| 真机 A/B 采样 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
+| 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
 
 ## 已实测设备
 
@@ -22,7 +32,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 设备 | SoC | 说明 |
 |---|---|---|
 | POCO F6 Pro | Snapdragon 8 Gen 2 | 已实机测试；具体结果会受系统版本、内核和温度策略影响。 |
-| POCO F3 | Snapdragon 870 | 已实机测试。该设备报告切档请求 KGSL `idle_timer` 为 150/300/800 ms 时，读回仍为 60 ms；见下方 GPU 说明。 |
+| POCO F3 | Snapdragon 870 | 已实机测试。 |
 
 “已实测”仅表示在这些设备上实际运行过模块，不代表所有档位、配置组合、应用工作负载或长期续航都完成了标准化 A/B 测试。测试流程见 [TUNING_RESEARCH.md](./TUNING_RESEARCH.md)。
 
@@ -31,11 +41,11 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 1. 在支持的 root 模块管理器中刷入安装 ZIP。该 ZIP 是 root 模块包，不是普通 APK。安装器负责解包和默认权限；若安装失败，请保存管理器日志，确认是否出现 G_CTS 安装脚本的设备检测提示。
 2. 安装器通过设备属性和硬件信息选择 `conf/*.ini` 配置。
 3. 安装器检查真实 CPUFreq policy、CPU 核心映射、OPP 和 governor；频率目标会按设备频点校准。
-4. 安装器探测块设备队列、CPUIdle、配置中引用的 devfreq 节点，以及 KGSL idle timer 等接口；不具备应用条件的设置会被关闭或标记为不可用。
-5. 重启后 `service.sh` 等待 Android 用户存储可用，部署 Scene 接口，按当前模式同步可选 GPU timer，并持续看护预编译调度守护进程；异常退出时回退到 balance 并按退避间隔自动重试。
-6. 用户从 WebUI 或 Scene 选择四档之一；守护进程读取配置并应用其支持的 CPU/系统参数。
+4. 安装器探测块设备队列和 CPUIdle；不具备应用条件的设置会被关闭或标记为不可用。
+5. 重启后 `service.sh` 等待 Android 用户存储可用，部署 Scene 接口；在守护进程首次应用配置前保存接管前原始状态快照（`vtools/snapshot.sh`），随后看护守护进程并运行屏幕状态感知（`vtools/screen_aware.sh`）；守护进程异常退出时先还原原始状态，再回退到 balance 并按退避间隔自动重试。
+6. 用户从 WebUI 或 Scene 选择四档之一；守护进程读取配置并应用其支持的 CPU/系统参数。息屏时屏幕状态感知会自动切到 powersave 并记录原档位，亮屏后恢复（见下文「屏幕状态感知与原始状态还原」）。
 
-请在更新前备份现有配置。不要同时运行多个会改写相同 CPUFreq、cpuset、I/O 或 GPU 节点的调度工具，除非明确了解冲突关系。“禁用 GPU Boost”与 GPU 频率上下限控制不能同时启用。
+请在更新前备份现有配置。不要同时运行多个会改写相同 CPUFreq、cpuset 或 I/O 节点的调度工具，除非明确了解冲突关系。
 
 ## WebUI 界面和交互逻辑
 
@@ -51,18 +61,18 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 ### 模式选择
 
 - 点击非当前档位后，界面立即更新选择态，并调用 `/data/powercfg.sh <mode>` 写入模式状态。
-- 接口会尝试应用该档的 KGSL idle timer（仅配置定义且节点条件满足时），写后读回并向 WebUI 报告状态。
 - WebUI 随后轮询守护进程和 CPUFreq policy 上限，报告模式同步及上限校验结果。**模式文件写入成功不等于每项参数都已生效。**
 - 再次点击当前档位不重复切换，只重新绘制当前选中卡片；触摸/悬停时仍保持对应主题色。
 - 通知中的“撤销”会请求切回操作前的档位。
 - 仅支持 `powersave`、`balance`、`performance`、`fast`。`standby` 不受支持。
+- **调校页模式选择**：四档为 4 列等宽网格（图标 + 名称，右上角圆点标记当前生效档位，选中档位高亮）；当正在调校的档位不是当前档位时，下方出现整行「设为当前模式 · XX」按钮（对勾图标、44px 高、22px 圆角）。
 
 ### 参数编辑和保存
 
 - 频率/数值条用于显示当前值；点击后通过弹出选项选择，不需要拖动滑条。
 - 编辑后出现未保存提示和“保存并应用”操作；也可放弃更改。
 - 保存会写入 `config.ini`，保留上次版本为 `config.ini.last`，然后通过 `restart.sh` 请求开机服务重启守护进程，并确认新进程已运行。
-- 保存前按当前设备能力校验 I/O、队列优化、CPUIdle、DDR/LLCC；不支持的值不会允许通过 UI 保存。
+- 保存前按当前设备能力校验 I/O、队列优化和 CPUIdle；不支持的值不会允许通过 UI 保存。
 - 不在 KernelSU 环境运行时，`demo.js` 提供桌面演示数据。**演示模式不会连接手机、不会写入配置，也不能证明真机能力。**
 
 ## 参数配置说明
@@ -72,9 +82,9 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 段 / 参数 | 作用、单位与注意事项 |
 |---|---|
 | `[meta]` | `name` 为配置显示名称；`configVersion` 必须与预编译守护进程读取的 schema 兼容；`loglevel` 控制日志等级。 |
-| `[function]` | 全局功能开关，如 `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`LaunchBoost`、`AffintySetter`、`DisableQcomGpu`、`CpuIdleScaling_Governor`。参数存在不代表内核接口存在。 |
+| `[function]` | 全局功能开关，如 `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`LaunchBoost`、`AffintySetter` 和 `CpuIdleScaling_Governor`。 |
 | `[CoreFramework]` | `SmallCorePath`、`MediumCorePath`、`BigCorePath`、`SuperBigCorePath` 将逻辑簇映射到 kernel CPUFreq policy 编号。policy 编号不是固定 SoC 规格，安装时会检查实际目录。 |
-| `[powersave]` / `[balance]` / `[performance]` / `[fast]` | 每档的 governor、CPU/GPU 频率上下限、uclamp、governor 参数、UFS/网络选项及可选 GPU timer。 |
+| `[powersave]` / `[balance]` / `[performance]` / `[fast]` | 每档的 CPU governor 与频率上下限、uclamp、governor 参数及 UFS/网络选项。 |
 | `*CoreMaxFreq` | CPU policy 频率上限，单位 kHz。若能读到 OPP 列表，安装器将目标向下吸附至可用频点；极速档使用最高可读频点。 |
 | `*CoreMinFreq` | CPU policy 频率下限，单位 kHz；`0` 表示不设置下限。默认配置不锁最低频。 |
 | `UclampTopAppMin/Max`、`UclampForeGroundMin/Max`、`UclampBackGroundMin/Max` | 前台应用、前台组、后台组的 utilization clamp 边界，配置使用 0–100 数值。`UclampTopApplatency_sensitive` 是前台延迟敏感标志（0/1），具体支持由内核决定。 |
@@ -83,28 +93,112 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `[IO_Settings] Scheduler` | 对块设备队列选择 I/O scheduler。安装时求各队列共同支持项，并选择兼容默认；此项是设备存储队列能力，不是 SoC 必然特征，也不是普适性能排名。 |
 | `[IO_Settings] IO_optimization` | 守护进程的 I/O 队列调优开关。要求所有目标队列的 `iostats`、`nomerges` 节点及 scheduler 检查具备支持条件。 |
 | `[CpuIdle] current_governor` | 请求的 CPUIdle governor。要求设备提供 `available_governors`、可写 `current_governor` 且配置值在可用列表中。 |
-| `[Bus_dcvs]` / `[Other] AdjQcomBus_dcvs` | 配置中引用的 Qualcomm DDR/LLCC devfreq 节点和联动开关。路径由内核/OEM 决定；模式值 `0` 表示让驱动自动管理。只在配置定义且节点存在可读写时展示。 |
-| `[LaunchBoost] BoostRateMs` | 启动加速时长，毫秒。 |
+| `[LaunchBoost] BoostRateMs` | 启动加速时长，毫秒（默认配置 1200 或 1500）。 |
 | `[LaunchBoost] FreqMulti` | 启动加速频率倍数，实际生效范围取决于守护进程实现与设备 policy。 |
 | `[LaunchBoost] UclampTopAppBoostMin` | 启动加速期间前台应用的 uclamp 下限，0–100 配置刻度。 |
-| `ufsClkGate` / `NetWorkOpt` | 模式级 UFS 时钟门控和网络优化布尔值。具体节点与效果依赖守护进程和 OEM 内核。 |
-| `GpuIdleTimerMs` | KGSL `idle_timer` 目标值，单位 ms。`0` 请求恢复首次接管前保存值。写入后读回验证；驱动忽略或改写时以实际读回为准。 |
-| `GpuMinFreq` / `GpuMaxFreq` | 模式级 KGSL devfreq 最低/最高频率，单位 Hz；仅允许选择设备 `available_frequencies` 中的 OPP。`0` 表示该边界跟随首次接管前的设备值；两者都为 `0` 时恢复并释放控制。应用后按 sysfs 读回结果报告，卸载时尝试恢复原始上下限。 |
-
+| `ufsClkGate` / `NetWorkOpt` | 模式级 UFS 时钟门控和网络优化布尔值。当前 31 个配置统一为 省电/均衡 `ufsClkGate=true`、性能/极速 `false`；`NetWorkOpt` 仅极速为 `true`。 |
+| `ParamSchedPath3/4` | 当前统一为 `hispeed_load`（四档 95/90/80/70）与 `pl`（仅 walt 配置，0/1/1/1）；节点不存在时守护进程写入失败跳过。 |
+| `[function] LaunchBoost` / `AffintySetter` / `CpuIdleScaling_Governor` / `EasScheduler` | 当前 31 个配置均为 `true`；`AffintySetter` 与其它绑核模块冲突时可在 WebUI 关闭。 |
 **不要把一个机型的 policy 编号、devfreq 路径、governor 参数或 OPP 值直接套到另一台手机。** sysfs 节点可写仅代表具备尝试条件，不代表 SELinux、驱动或守护进程接受该值。
 
-## 四档的调度取舍
+## 四档档位详解（v6.1.36 统一模板）
 
 频率上限决定调速器可请求的最高范围；uclamp 影响调度器看到的任务利用率边界；cpuset 限定任务可运行的 CPU 集合。三者作用不同，不能把某个数值单独解释成整机功耗或流畅度结论。
 
-| 档位 | 设计目标 | 配置取舍 |
-|---|---|---|
-| 省电 | 降低持续 CPU 负载的上限 | 降低可用最高频率，降低后台 uclamp 上限；可能牺牲 CPU 密集型响应。 |
-| 均衡 | 日常响应与负载上限折中 | 使用中等频率上限和适中的前后台约束；这是默认折中而非所有机型/任务的唯一最佳点。 |
-| 性能 | 重载时提高可用上限和前台响应 | 提高频率上限及部分延迟响应参数；持续负载可能更耗电、更热并触发 OEM 温控。 |
-| 极速 | 开放每个实际 policy 的最高可用 OPP | 安装时将最高上限校准至本机可用最高点，前台 `uclamp.min=100`；不锁最低频、不绕过温控，长时间负载更可能增加热量和耗电。 |
+### 四档参数模板
+
+| 参数 | 省电 `powersave` | 均衡 `balance` | 性能 `performance` | 极速 `fast` |
+|---|---|---|---|---|
+| 适用场景 | 待机/轻度使用/息屏自动切换 | 日常默认 | 重载/短时性能/游戏 | 游戏/跑分/需要全部性能 |
+| `scaling_governor` | 按 SoC：`walt`（较新骁龙）或 `schedutil`（其余/MTK），安装器校验回退 | 同左 | 同左 | 同左 |
+| `*CoreMaxFreq` | 各簇约 68% 峰值（按 SoC 目标，见下表；安装器吸附到真机 OPP） | 约 80% 峰值 | 约 92% 峰值（8G2 等有 mdocs 数据的机型按甜点/边际能效微调） | 各实际 policy 最高可读 OPP（安装器校准） |
+| `*CoreMinFreq` | `0`（不锁最低频） | `0` | `0` | `0` |
+| `UclampTopAppMin/Max` | 0–90 | 8–100（SDM8G2 为 25–100） | 15–100（SDM8G2 为 35–100） | 100–100 |
+| `UclampTopApplatency_sensitive` | 0 | 1 | 1 | 1 |
+| `UclampForeGroundMin/Max` | 0–50 | 0–55 | 0–65（SDM8G2 为 0–80） | 0–100 |
+| `UclampBackGroundMin/Max` | 0–15 | 0–30 | 0–35 | 0–100 |
+| `ParamSched` 升频间隔 / 降频间隔 | 1500 / 1000 µs | 500 / 3000 µs（SDM8G2 为 500 / 10000） | 0 / 6000 µs（SDM8G2 为 0 / 12000） | 0 / 12000 µs（SDM8G2 为 0 / 20000） |
+| `ParamSchedPath3 = hispeed_load` | 95 | 90 | 80 | 70 |
+| `ParamSchedPath4 = pl`（仅 walt 配置） | 0 | 1 | 1 | 1 |
+| `ufsClkGate` | true | true | false | false |
+| `NetWorkOpt` | false | false | false | true |
+| `LaunchBoost`（全局） | 生效：应用切换时短暂 ×1.25 上限 | 同左 | 同左 | 同左 |
+
+> 说明：`ParamSchedPath1/2` 在不同配置中 `up_rate_limit_us` / `down_rate_limit_us` 的顺序可能不同（MTK 系为 Path1=down、Path2=up），以各 conf 实际映射为准；上表按语义（升/降）列出。`EasSchedulerValue`：`sched_min_granularity_ns=2000000`、`sched_nr_migrate=30`、`sched_schedstats=0`，`sched_wakeup_granularity_ns` 在 10 个 walt 配置为 `1500000`、其余为 `3200000`。`CpuIdle.current_governor`：骁龙配置 `qcom-cpu-lpm`，联发科配置 `menu`，安装器按 `available_governors` 校验。
+
+### 各 SoC 四档频率上限（kHz，设计目标；安装器按真机 OPP 向下吸附）
+
+簇顺序：`S=Small / M=Medium / B=Big / SB=SuperBig`，括号内为 policy 号。`MTK8100`/`MTK1100` 为 2 簇（S=p0、B=p4）。
+
+| 配置 | 簇映射 | 省电 | 均衡 | 性能 | 极速 |
+|---|---|---|---|---|---|
+| MTK1080 | S=p0,B=p6 | 1360000/1800000 | 1600000/2000000 | 1840000/2400000 | 2000000/2600000 |
+| MTK1100 | S=p0,B=p4 | 1360000/1740000 | 1600000/1985000 | 1800000/2354000 | 2000000/2600000 |
+| MTK1200 | S=p0,M=p4,B=p7 | 1360000/1855000/1820000 | 1600000/2200000/2463000 | 1840000/2392000/2713000 | 2000000/2600000/3000000 |
+| MTK720 | S=p0,B=p6 | 1500000/1418000 | 1750000/1650000 | 2000000/2118000 | 2000000/2400000 |
+| MTK8100 | S=p0,B=p4 | 1400000/1600000 | 1600000/2280000 | 1840000/2600000 | 2000000/2850000 |
+| MTK8200 | S=p0,M=p4,B=p7 | 1360000/2050000/2000000 | 1600000/2450000/2550000 | 1840000/2750000/2750000 | 2000000/3000000/3100000 |
+| MTK8300 | S=p0,M=p4,B=p7 | 1496000/2176000/2300000 | 1800000/2620000/2500000 | 2000000/2660000/2700000 | 2200000/3200000/3350000 |
+| MTK8300Ultra | S=p0,M=p4,B=p7 | 1496000/2176000/2300000 | 1800000/2620000/2500000 | 2000000/2660000/2700000 | 2200000/3200000/3350000 |
+| MTK8400Ultra | S=p0,M=p4,B=p7 | 1428000/2100000/2200000 | 1680000/2400000/2500000 | 1932000/2800000/3000000 | 2100000/3000000/3250000 |
+| MTK9000 | S=p0,M=p4,B=p7 | 1224000/1700000/1700000 | 1440000/2100000/2050000 | 1656000/2350000/2600000 | 1800000/2850000/3050000 |
+| MTK9200 | S=p0,M=p4,B=p7 | 1224000/1700000/1700000 | 1440000/2200000/2100000 | 1656000/2600000/2800000 | 1800000/2850000/3050000 |
+| MTK9200+ | S=p0,M=p4,B=p7 | 1360000/2100000/2000000 | 1600000/2400000/2300000 | 1840000/2700000/3000000 | 2000000/3000000/3350000 |
+| MTK9300+ | S=p0,M=p4,B=p7 | 1360000/2000000/2200000 | 1600000/2300000/2600000 | 1840000/2700000/3128000 | 2000000/2850000/3400000 |
+| MTK9400+ | S=p0,M=p4,B=p7 | 1632000/2300000/2400000 | 1920000/2600000/2600000 | 2208000/3000000/3300000 | 2400000/3300000/3730000 |
+| MTKG99 | S=p0,B=p6 | 1360000/1496000 | 1600000/1800000 | 1840000/2000000 | 2000000/2200000 |
+| SDM660 | M=p0,B=p4 | 1235000/1391000 | 1530000/1766000 | 1751000/2031000 | 1843200/2208000 |
+| SDM750G | M=p0,B=p6 | 1227000/1501000 | 1444000/1766000 | 1747200/2031000 | 1804800/2208000 |
+| SDM765G | S=p0,M=p6,B=p7 | 1516800/1728000/1766400 | 1516800/1728000/2016000 | 1715000/2031000/2232000 | 1804800/2208000/2400000 |
+| SDM7G2+ | S=p0,M=p4,B=p7 | 1227000/1697000/1985000 | 1444000/2112000/2476800 | 1660000/2342400/2707200 | 1804800/2496000/2918400 |
+| SDM7G3 | S=p0,M=p4,B=p7 | 1227000/1645000/1776000 | 1444000/1935000/2089000 | 1660000/2226000/2402000 | 1804800/2419200/2611200 |
+| SDM7G3+ | S=p0,M=p3,B=p7 | 1293000/1824000/1900800 | 1521000/2073600/2150400 | 1749000/2402000/2579000 | 1900800/2611200/2803200 |
+| SDM7sG2 | S=p0,M=p4 | 1332000/1632000 | 1567000/1920000 | 1802000/2208000 | 1958400/2400000 |
+| SDM855 | S=p0,M=p4,B=p7 | 1160000/1708000/1612000 | 1428000/1920000/2131000 | 1606000/2227000/2419000 | 1785000/2419000/2841000 |
+| SDM865 | S=p0,M=p4,B=p7 | 1420800/1766400/1708800 | 1804800/1958400/2073600 | 1804800/2246400/2457600 | 1804800/2419200/2841600 |
+| SDM870 | S=p0,M=p4,B=p7 | 1420800/1766400/1708800 | 1804800/1958400/2073600 | 1804800/2246400/2457600 | 1804800/2419200/3187200 |
+| SDM888 | S=p0,M=p4,B=p7 | 1444000/1766000/1887000 | 1624000/1766000/2157000 | 1715000/2177000/2546000 | 1804800/2419200/2995200 |
+| SDM8Elite | M=p0,B=p6 | 1943000/2160000 | 2402000/2592000 | 3072000/3513600 | 3532800/4320000 |
+| SDM8G1 | S=p0,M=p4,B=p7 | 1214000/1697000/1932000 | 1428000/1997000/2342400 | 1643000/2342400/2649600 | 1785600/2496000/2995200 |
+| SDM8G1+ | S=p0,M=p4,B=p7 | 1371000/1867000/2112000 | 1613000/2196000/2457600 | 1855000/2572800/2860800 | 2016000/2745600/3187200 |
+| SDM8G2 | S=p0,M=p3,B=p5,SB=p7 | 1351000/1542000/1542000/1562000 | 1794000/2046000/2046000/1721000 | 2016000/2327000/2327000/2167000 | 2016000/2803200/2803200/3187200 |
+| SDM8G3 | S=p0,M=p2,B=p5,SB=p7 | 1459200/1920000/1862400/2169600 | 1804800/2342400/2188000/2246000 | 2035200/2899200/2764800/2956800 | 2265600/3148800/2956800/3302400 |
+
+> 频率选点依据：SDM8G2/SDM660/SDM8G3/SDM888/SDM765G/SDM855/SDM8Elite 参考 `F://CHIRI//mdocs` 的频点-功耗/甜点数据；其余无 mdocs 数据的配置按文档比例带（省电约 68%、均衡约 80%、性能约 92%）归一；SDM7G3 按真实 7 Gen 3 规格（1×2.63G + 3×2.4G + 4×1.8G）修正。详细分析见 `DEEP_RESEARCH.md` 与 `SOC_OPTIMIZATION.md`。
 
 CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗时共同影响。屏幕、GPU、存储、无线电或系统温控可能主导体验和耗电；降低 CPU 上限不保证整机一定省电，极速也不代表每项任务都更快。比较档位请遵照 [真机 A/B 说明](./TUNING_RESEARCH.md)，每轮只改变一个因素。
+
+## 屏幕状态感知与原始状态还原
+
+这两项由开机服务 `service.sh` 协调的外围脚本实现，不修改预编译守护进程二进制。
+
+### 屏幕状态感知（`vtools/screen_aware.sh`）
+
+- 默认开启：息屏时若当前档位不是 `powersave`，记录原档位后切到 `powersave`；亮屏时恢复原档位。
+- 息屏前已是 `powersave` 时不会重复切换，亮屏后保持 `powersave`。
+- 息屏期间用户手动换过档（包括手动切回 `powersave`，以 `config.txt` 内容/修改时间判断）时，亮屏不再覆盖用户选择，只在 `service.log` 留一行 `[screen]` 记录。
+- 开关文件：`/sdcard/Android/MW_CpuSpeedController/screen_aware.conf`，首次运行自动生成，内容 `enabled=true`；改为 `false` 即关闭，每轮重新读取，改完约 1 秒内生效，无需重启。
+- 状态文件：`screen_state.last`（上次判定的亮/灭屏）、`screen_prev_mode`（`原档位|记录时间戳`，仅息屏期间存在）、`screen_aware.pid`。
+- 检测口径：优先读 `debug.tracing.screen_state`（`2` = 亮屏，`1/3/4` = 灭屏/Doze）；属性缺失或为 `0` 时回退扫描背光 `brightness` 节点；都读不到按亮屏处理，避免误进省电。
+- 日志：写入 `service.log`，行首带 `[screen]` 前缀。手动查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/screen_aware.sh status`。
+- WebUI：设置页「附加功能」卡片提供屏幕状态感知开关（直接写 `screen_aware.conf`，立即生效）和监听状态；日志页可切换到「服务日志」查看 `[screen]` 记录；息屏自动省电期间首页会提示亮屏后将恢复的档位。
+- 开机服务退出/被停止时会一并结束该守护循环；`restart.sh` 的独立启动回退路径也会补启它。
+
+### 接管前快照与异常/卸载还原（`vtools/snapshot.sh`）
+
+- 快照时机：`service.sh` 在每次开机首次启动守护进程前调用 `snapshot.sh take`，把当时的原始 sysfs 值保存到 `/sdcard/Android/MW_CpuSpeedController/snapshot/sysfs.snap`；同一 `boot_id` 已存在快照时保留原快照（`--force` 可强制重取）。
+- 快照范围：各 CPUFreq policy 的 `scaling_max_freq` / `scaling_min_freq` / `scaling_governor` 与 `walt` / `schedutil` 的 `up_rate_limit_us` / `down_rate_limit_us`、`cpu*/cpufreq/scaling_min_freq_limit`；`/dev/cpuctl` 三组及根组的 `cpu.uclamp.min/max`、`latency_sensitive`、`cpu.shares`；`/dev/stune` 对应节点；`/dev/cpuset` 各分组 `cpus`；`/proc/sys/kernel/sched_*`（含 `sched_energy_aware`、`sched_migration_cost_ns`）、`/proc/sys/net/busy_read`、`cpu/eas/enable`、`cpuidle/current_governor`；各块设备队列的 `scheduler`（记录当前生效项）、`iostats`、`nomerges`。
+- 还原时机：① 守护进程异常退出时（还原后再切 balance 并重试）；② 开机服务退出/被停止时（含模块更新、被管理器停止）；③ 卸载时（`uninstall.sh` 先停看护与屏幕感知，再还原）。还原是尽力而为：节点缺失/不可写会跳过，写入后读回不同（如被内核温控钳制）单独记为 `warn`，只有写入失败才计 `fail`。
+- 手动命令：
+
+```sh
+sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh status
+sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh take --force
+sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
+```
+
+- 卸载时若还原存在失败项，`$SD/snapshot` 会与旧版 GPU 原值记录一样被保留，便于手动处理；否则随 `$SD` 一起清理。
+- WebUI：设置页「附加功能」卡片显示快照是否已生成、保存项数与采集时间；快照仍由 `service.sh` / `uninstall.sh` 自动采集与还原，不提供在守护进程运行中强制重取的入口，避免把已接管的值误存成原始值。
 
 ## SoC 配置文件索引
 
@@ -155,13 +249,15 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 | `README.md` | GitHub 首页入口（中英文项目简介）。 |
 | `README.zh-CN.md` | 本文：中文功能、交互、参数、文件和适配说明。 |
 | `module.prop` | root 模块 ID、名称、版本、作者及管理器显示简介。 |
-| `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle/devfreq 能力探测、policy 校验和 OPP 校准。 |
-| `service.sh` | 开机后部署 Scene 入口、同步模式与 GPU 状态；持续看护守护进程，意外退出时回退到 balance 并退避重试。 |
-| `uninstall.sh` | 停止守护进程、请求恢复已保存的 KGSL 原值并清除模块部署文件。 |
+| `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
+| `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动屏幕状态感知并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束屏幕感知并还原快照。 |
+| `uninstall.sh` | 停止屏幕感知、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
 | `MW_CpuSpeedController` | 预编译 native 调度守护进程；它负责消费配置并处理运行期调度参数。 |
 | `SUPPORTED_SOC.md` | 配置族覆盖、policy/OPP 校准与 sysfs 能力检测说明。 |
 | `TUNING_RESEARCH.md` | 控制变量的真机 A/B 测试与采样结果解释。 |
 | `调度说明.md` | 中文 SoC 频点目标、四档逻辑、已知问题和内核边界。 |
+| `DEEP_RESEARCH.md` | 深度打磨报告：模块级检查、全 31 SoC 四档参数矩阵、外部资料核查与后续建议。 |
+| `SOC_OPTIMIZATION.md` | 全 SoC 参数优化清单（P0 缺陷、P1 mdocs 频率、P2 规范化、P3 比例带归一）及实施状态。 |
 | `updateLog.txt` | 版本改动记录。 |
 | `LICENSE`（发布包需包含） | 上游 GPL-3.0 许可证文本。发布时保留原始许可证和作者声明。 |
 | `third_party/MW_CpuTurboScheduler-*-source.tar.gz`（发布包需包含） | 固定上游提交的源代码快照，用于提供预编译守护进程来源/对应源代码；构建来源仍应以实际二进制 provenance 核实。 |
@@ -174,11 +270,14 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 
 | 文件 | 用途 |
 |---|---|
-| `vtools/powercfg.sh` | WebUI/Scene 模式接口；校验档位、写模式状态、尝试应用并读回 GPU idle timer、输出实际结果。 |
+| `vtools/powercfg.sh` | WebUI/Scene 模式接口；校验档位并更新共享模式状态，不操作 GPU。 |
 | `vtools/gen_json.sh` | 从 `module.prop` 生成 Scene 使用的 `powercfg.json`。 |
 | `vtools/init_vtools.sh` | 安装时把 Scene JSON 与 `powercfg.sh` 部署到 `/data`，初始化共享模式文件。 |
 | `vtools/desc.sh` | 更新 root 管理器展示的设备、档位和守护进程状态。 |
-| `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退。 |
+| `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退（并补取快照、补启屏幕感知）。 |
+| `vtools/screen_aware.sh` | 屏幕状态感知：息屏自动切 powersave 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关在 `$SD/screen_aware.conf`。 |
+| `vtools/snapshot.sh` | 接管前原始 sysfs 状态快照与还原；支持 `take [--force]` / `restore [--quiet]` / `status`。 |
+| `vtools/legacy_gpu_restore.sh` | 旧版 GPU 原值记录恢复（不依赖旧 `/data/powercfg.sh`；供安装器/卸载脚本回退使用）。 |
 | `vtools/ab_sample.sh` | 只读采集电量、温度、CPU policy 和可用降频计数；不切模式、不写节点。 |
 
 ### `webroot/`
@@ -198,11 +297,9 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 | `META-INF/com/google/android/update-binary` | recovery 安装入口。 |
 | `META-INF/com/google/android/updater-script` | recovery 安装脚本标记。 |
 
-## Snapdragon 870 的 `idle_timer`
+## GPU 功能边界
 
-POCO F3 截图中请求 150/300/800 ms 后仍读回 60 ms。这不是颜色或参数选择错误：公开 SM8250 内核源码存在 KGSL timer store 函数提前返回、跳过实际参数写入的实现。若设备内核使用此类驱动，普通 root 模块或 magic mount 覆盖一个同名文件都不能绕过内核 handler。真正改变值需要内核/驱动修复。
-
-当前模块在写后值和写前值相同的情况下，将其识别为本次启动内核未接受写入，停止重复尝试并提示不可调；下一次开机重新探测。不要通过修改 sysfs 权限、关闭 SELinux 或写入未文档化 GPU 节点来强行绕过。
+模块不提供 GPU 频率、Boost、空闲计时器或 GPU/CPU 场景协同控制；模式切换也不会应用 GPU 参数。升级旧版本时，安装器会优先用旧 `/data/powercfg.sh`（若含 `restore_gpu`）、否则用内置 `vtools/legacy_gpu_restore.sh` 恢复旧版保存的 GPU 原值；仍失败时把原值记录改名为 `.orphaned` 保留并继续安装，不再阻塞安装。预编译守护进程中仍包含未启用的旧版 GPU Boost 代码，模块会将其兼容开关固定为关闭；随仓库提供的上游源码快照尚未验证为该二进制的精确构建来源，因此不能声称二进制本身已剔除所有 GPU 代码。
 
 ## 许可与鸣谢
 

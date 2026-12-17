@@ -13,7 +13,7 @@ G_CTS 是面向 Android Root 模块管理器的 CPU 调度模块，基于 MoWei 
 - 四种模式：省电、均衡、性能、极速。极速档按本机检测到的最高频点开放上限，不强制 CPU 持续满频。
 - 安装时检测 CPUFreq policy、CPU 核心映射、OPP 和 governor，并按设备能力校准配置。
 - WebUI 显示实时频率、模式上限、电池/温度信息，并提供参数编辑、日志、备份和恢复。
-- I/O、CPUIdle、cpuset、Qualcomm DDR/LLCC 等选项依据设备实际接口决定是否可用。
+- I/O、CPUIdle、cpuset 等选项依据设备实际接口决定是否可用。
 - 开机服务持续看护调度守护进程；异常退出时回退到均衡档，并进行退避重试。
 
 ### 下载与安装
@@ -43,10 +43,16 @@ G_CTS is an Android CPU scheduling root module derived from [MoWei CpuTurboSched
 - Detects the device's CPUFreq policies and available operating points (OPPs); install-time calibration snaps profile frequency caps to device-supported values.
 - `fast` uses each detected policy's highest readable frequency as its maximum cap and sets the foreground app `uclamp.min` to 100. It does not force the CPU to stay at maximum frequency.
 - WebUI displays device, profile, CPU policy, current frequency, configured cap, battery and temperature readings where available.
-- The Tuning page can set per-mode KGSL GPU minimum and maximum frequencies when writable devfreq bounds and a device OPP list are exposed.
 - WebUI can edit profile parameters, cpusets, I/O settings, CPUIdle governor, and other settings when device capability checks pass.
 - Mode changes can be made from the WebUI or the deployed Scene interface at `/data/powercfg.sh`.
 - Capability checks are based on the device's live sysfs nodes and permissions. A writable node does not prove that the kernel or driver accepts a requested value.
+- The module does not manage GPU clocks, boost, idle timers, or GPU/CPU scene coordination; those remain under system and driver control.
+- All 31 SoC profiles enable `LaunchBoost` (app switch temporarily raises the current mode cap by `FreqMulti` = 1.25 for `BoostRateMs` 1.2–1.5 s), `AffintySetter` (binds system/sensor threads and `kswapd/logd/kcompactd/magiskd/zygiskd/init` to CPU 0-2), `CpuIdleScaling_Governor` (Qualcomm `qcom-cpu-lpm`, MediaTek `menu`, validated by the installer), and `EasScheduler`.
+- Governor parameters: `up_rate_limit_us` / `down_rate_limit_us` per mode plus `hispeed_load` (95/90/80/70) and, on `walt` profiles, `pl` (0/1/1/1). All modes keep `*CoreMinFreq = 0`.
+- The installer maps `SM7550*`/`crow` to `SDM7G3` and distinguishes `MTK9200` / `MTK9200+` by policy7 max frequency; `MTK8100` / `MTK1100` use a 2-cluster layout (Small p0 + Big p4).
+- On upgrade the installer backs up the previous `config.ini` (keeps the latest 3) and archives the previous `service.log` as `service.log.old`; `service.sh` rotates logs (256 KB / 1 MB).
+- Screen-state awareness (`vtools/screen_aware.sh`): when the screen turns off and the current mode is not `powersave`, the module records the previous mode and switches to `powersave`; turning the screen back on restores the recorded mode. A manual mode change during screen-off is respected and not overwritten on wake. Toggle with `enabled=true/false` in `/sdcard/Android/MW_CpuSpeedController/screen_aware.conf` (default enabled, no reboot needed), or from the **Additional features** card in the WebUI Settings page; the Logs page can switch between the daemon log and the service log (screen awareness / snapshot records).
+- Original-state snapshot and restore (`vtools/snapshot.sh`): before the daemon first applies settings on each boot, the service saves the pre-takeover cpufreq / uclamp / cpuset / sched / I/O / CPUIdle values to `$SD/snapshot/sysfs.snap`. The snapshot is restored when the daemon exits unexpectedly, when the boot service exits/is stopped, and on uninstall (`take [--force]`, `restore [--quiet]`, `status` are also available manually). Restoration is best-effort: missing or unwritable nodes are skipped, and read-back differences (for example kernel thermal clamping) are reported as warnings rather than failures.
 
 ## Installation
 
@@ -55,7 +61,7 @@ G_CTS is an Android CPU scheduling root module derived from [MoWei CpuTurboSched
 3. Open the WebUI or Scene and select a mode.
 4. Review the installation report for detected CPU policies, OPP calibration, and optional feature availability.
 
-The project ZIP is a root-module package, not an ordinary Android application APK. Back up the existing configuration before replacing an installed build. Do not combine it with other tools that write the same CPUFreq, cpuset, I/O, or KGSL nodes unless you understand how their settings interact.
+The project ZIP is a root-module package, not an ordinary Android application APK. Back up the existing configuration before replacing an installed build. Do not combine it with other tools that write the same CPUFreq, cpuset, or I/O nodes unless you understand how their settings interact.
 
 ## WebUI interaction
 
@@ -68,7 +74,7 @@ The project ZIP is a root-module package, not an ordinary Android application AP
 
 ### Mode cards
 
-- Selecting a different mode writes the request through `/data/powercfg.sh`, which updates the mode state file and applies configured KGSL idle-timer and GPU frequency bounds when supported.
+- Selecting a different mode writes the request through `/data/powercfg.sh`, which updates the shared mode state file.
 - The UI then polls the daemon and CPUFreq policy limits to report the actual mode and limit-check result. A successful mode-file write does not by itself prove every parameter was applied.
 - Tapping the already-selected mode does not request another transition; it only re-renders the selected state.
 - The selected card keeps its mode color after touch/hover. The **Undo** action in the result notification requests the previous mode.
@@ -79,7 +85,7 @@ The project ZIP is a root-module package, not an ordinary Android application AP
 - Numeric fields and frequency sliders are read-only displays. Tap one to choose a value in a dialog; no drag slider is shown.
 - The WebUI marks unsaved edits and provides **Save and apply**, **Discard**, and a navigation badge.
 - Saving writes `config.ini`, retains the previous configuration as `config.ini.last`, and restarts the daemon so it can reload settings.
-- Before saving, the UI validates device-dependent I/O, CPUIdle, queue-tuning, and DDR/LLCC settings against the latest capability report.
+- Before saving, the UI validates device-dependent I/O, CPUIdle, and queue-tuning settings against the latest capability report.
 - Demo mode is for desktop preview only. It simulates data and does not change a real device.
 
 ## Configuration reference
@@ -89,9 +95,9 @@ The installed active configuration is `/sdcard/Android/MW_CpuSpeedController/con
 | Section / key | Meaning |
 |---|---|
 | `[meta]` | Profile name, author, schema version, and daemon log level. Keep `configVersion` compatible with the bundled daemon. |
-| `[function]` | Feature switches such as `EasScheduler`, `cpuset`, `LoadBalancing`, `AdjIOScheduler`, `LaunchBoost`, `AffintySetter`, `DisableQcomGpu`, and `CpuIdleScaling_Governor`. A switch only applies if its implementation and device interfaces are available. |
+| `[function]` | Feature switches such as `EasScheduler`, `cpuset`, `LoadBalancing`, `AdjIOScheduler`, `LaunchBoost`, `AffintySetter`, and `CpuIdleScaling_Governor`. |
 | `[CoreFramework]` | Maps logical clusters (`Small`, `Medium`, `Big`, `SuperBig`) to kernel CPUFreq policy IDs through `*CorePath`. The installer removes mappings for policies absent on the device. |
-| `[powersave]`, `[balance]`, `[performance]`, `[fast]` | Per-mode governor, maximum/minimum CPU and GPU frequencies, uclamp bounds, rate limits, UFS/network toggles, and optional GPU idle timer. |
+| `[powersave]`, `[balance]`, `[performance]`, `[fast]` | Per-mode CPU governor and frequency bounds, uclamp values, governor parameters, and UFS/network options. |
 | `*CoreMaxFreq` | Maximum allowed frequency for a mapped policy, in kHz. Profile values are snapped down to a supported OPP when the OPP list is available. `fast` is calibrated to the highest readable frequency. |
 | `*CoreMinFreq` | Minimum frequency in kHz. `0` means do not impose a minimum. This module's default profiles leave minimum frequencies unlocked. |
 | `UclampTopApp*`, `UclampForeGround*`, `UclampBackGround*` | Per-mode utilization clamp minimum/maximum values, in the configuration's 0–100 scale. `UclampTopApplatency_sensitive` controls the foreground latency-sensitive flag where supported. |
@@ -100,13 +106,9 @@ The installed active configuration is `/sdcard/Android/MW_CpuSpeedController/con
 | `[IO_Settings] Scheduler` | One I/O scheduler choice applied globally to supported block queues. The installer picks a default from the intersection supported by all detected queues. It does not imply a workload-specific performance winner. |
 | `[IO_Settings] IO_optimization` | Enables the daemon's queue tuning only when the required queue nodes (`iostats` and `nomerges`) are available and writable on all detected queues. |
 | `[CpuIdle] current_governor` | Requested CPUIdle governor. The available list and writable control node are checked on the actual device. |
-| `[Bus_dcvs]` and `[Other] AdjQcomBus_dcvs` | Qualcomm DDR/LLCC devfreq paths and feature switch, where a profile defines them. A value of `0` in a mode means leave the frequency under driver control. |
 | `[LaunchBoost]` | App-launch boost duration (`BoostRateMs`), frequency multiplier (`FreqMulti`), and foreground uclamp minimum (`UclampTopAppBoostMin`). |
 | `ufsClkGate`, `NetWorkOpt` | Per-mode UFS clock-gating and network optimization flags interpreted by the daemon when supported. |
-| `GpuIdleTimerMs` | Optional KGSL idle timer request in milliseconds. `0` requests restoration of the value captured before the module first took control. Actual behavior is kernel-specific and verified by reading the node back. |
-| `GpuMinFreq` / `GpuMaxFreq` | Per-mode KGSL devfreq lower/upper limits in Hz. Values must match the device's `available_frequencies` OPP list. `0` preserves the corresponding original bound; setting both to `0` restores and releases control. The module verifies sysfs readback and attempts to restore the original pair on uninstall. |
-
-Do not copy a profile's bus paths or governor parameters to another device without checking its sysfs interfaces. Sysfs availability and permission checks are preconditions, not proof of runtime acceptance. If a value is rejected or left unchanged, trust the reported readback rather than the requested setting. Do not enable `DisableQcomGpu` together with GPU frequency limits.
+Do not copy a profile's bus paths or governor parameters to another device without checking its sysfs interfaces. Sysfs availability and permission checks are preconditions, not proof of runtime acceptance. If a value is rejected or left unchanged, trust the reported readback rather than the requested setting.
 
 ## Device profiles
 
@@ -124,8 +126,8 @@ The filename indicates the installer's selected profile, not a guarantee that ev
 |---|---|
 | `module.prop` | Root-module identity, version, author, and manager-visible summary. |
 | `customize.sh` | Installer: selects a SoC profile, copies/calibrates configuration, checks policies and device capabilities, reports results, and prepares module state. |
-| `service.sh` | Post-boot service: deploys the Scene interface, synchronizes mode/GPU settings, and supervises the daemon with balance fallback and bounded retry backoff. |
-| `uninstall.sh` | Stops the daemon, attempts to restore saved KGSL idle-timer and GPU bounds, and removes module state; if GPU restoration fails, it preserves the original GPU-bound record for manual recovery. |
+| `service.sh` | Post-boot service: deploys the Scene interface, saves the pre-takeover snapshot, runs screen-state awareness, and supervises the daemon; on unexpected exit it restores the original state before falling back to balance and retrying with bounded backoff. |
+| `uninstall.sh` | Stops screen awareness, the boot service and the daemon, restores the saved pre-takeover sysfs snapshot, and removes module state; it only attempts legacy GPU restoration if an older installation left saved original-value records. |
 | `MW_CpuSpeedController` | Prebuilt native scheduler daemon. A pinned upstream source snapshot is included under `third_party/`; the exact build provenance of this binary should still be confirmed. |
 | `SUPPORTED_SOC.md` | Profile mapping, calibration behavior, capability-detection rules, and kernel-interface caveats. |
 | `TUNING_RESEARCH.md` | Controlled device A/B procedure, sampling guidance, and interpretation boundaries. |
@@ -140,11 +142,14 @@ The 31 `*.ini` files listed in **Device profiles** define the defaults for each 
 
 | File | Purpose |
 |---|---|
-| `powercfg.sh` | Mode interface used by the WebUI and Scene. Validates mode requests, writes the active mode, applies/verifies optional KGSL idle timer settings, and reports the result. |
+| `powercfg.sh` | Mode interface used by the WebUI and Scene. Validates mode requests and updates the shared mode state without applying GPU settings. |
 | `gen_json.sh` | Generates Scene's `powercfg.json` metadata from `module.prop`. |
 | `init_vtools.sh` | Deploys the Scene JSON and `powercfg.sh` into `/data` and initializes the shared mode state. |
 | `desc.sh` | Updates the root-manager module description with device, active mode, and daemon state. |
-| `restart.sh` | Requests a supervised daemon restart and verifies the new process; provides a detached fallback when the service supervisor is unavailable. |
+| `restart.sh` | Requests a supervised daemon restart and verifies the new process; provides a detached fallback when the service supervisor is unavailable (also takes a snapshot and starts screen awareness). |
+| `screen_aware.sh` | Screen-state awareness: switches to `powersave` on screen-off while recording the previous mode, restores it on screen-on, and respects manual mode changes made while the screen was off. Toggle in `$SD/screen_aware.conf`. |
+| `snapshot.sh` | Pre-takeover original sysfs snapshot and restore; supports `take [--force]`, `restore [--quiet]`, and `status`; retries writes after a temporary `chmod 0644` when a node rejects direct writes. |
+| `legacy_gpu_restore.sh` | Restores legacy GPU `idle_timer` / devfreq min-max records without depending on an old `/data/powercfg.sh`. |
 | `ab_sample.sh` | Read-only A/B sampler for battery, temperature, policy, and available throttling counters; it does not change modes or settings. |
 
 ### `webroot/`
@@ -164,11 +169,9 @@ The 31 `*.ini` files listed in **Device profiles** define the defaults for each 
 | `META-INF/com/google/android/update-binary` | Recovery installer entry point. |
 | `META-INF/com/google/android/updater-script` | Recovery script marker. |
 
-## KGSL idle timer and Snapdragon 870
+## GPU scope
 
-KGSL `idle_timer` is an optional kernel sysfs interface, not a regular file that a root module can replace by mounting another file. On the POCO F3 screenshot scenario, requests for 150/300/800 ms read back as the unchanged 60 ms. A public SM8250 source branch contains a KGSL timer store path that returns before applying the value; if the device kernel has this behavior, only a driver/kernel fix can make the control effective.
-
-The module detects an unchanged readback, stops repeating the write for the current boot, and reports the feature as unavailable. It retries detection after the next boot. It does not bypass SELinux, overwrite thermal policy, or force writes to undocumented GPU nodes.
+GPU clocks, boost behavior, idle timers, and GPU/CPU scene coordination are not controlled by this module. On upgrades from older builds, the installer attempts to restore GPU values recorded by the old module before removing its controls. The prebuilt daemon still contains a dormant legacy GPU Boost implementation; the module forces its compatibility flag off. The included upstream source snapshot has not been verified as the exact source for that binary, so the binary itself has not been rebuilt or proven free of dormant GPU code.
 
 ## Diagnostics and A/B testing
 

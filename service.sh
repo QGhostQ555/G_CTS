@@ -7,6 +7,14 @@ SERVICE_LOG="$SD/service.log"
 log_service() {
   printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$*" >> "$SERVICE_LOG"
 }
+rotate_log() {
+  file="$1"; limit="$2"
+  [ -f "$file" ] || return 0
+  size="$(wc -c < "$file" 2>/dev/null | tr -d ' ')"
+  case "$size" in ''|*[!0-9]*) return 0 ;; esac
+  [ "$size" -gt "$limit" ] || return 0
+  mv -f "$file" "$file.1" 2>/dev/null || :
+}
 
 wait_until_login() {
   while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 0.5; done
@@ -18,6 +26,8 @@ wait_until_login() {
 }
 wait_until_login
 mkdir -p "$SD"
+rotate_log "$SERVICE_LOG" 262144
+rotate_log "$SD/log.txt" 1048576
 SUPERVISOR_PID="$$"
 printf '%s\n' "$SUPERVISOR_PID" > "$SD/service.pid"
 DPID=
@@ -118,18 +128,87 @@ remove_legacy_game_thread() {
   rm -f "$SD/game-thread.enabled" "$SD/game-thread.rules" "$SD/game-thread.log"
 }
 remove_legacy_game_thread
+force_config_flag_off() {
+  section=$1
+  key=$2
+  config="$SD/config.ini"
+  [ -f "$config" ] || return 0
+  sed -i "/^\\[$section\\]/,/^\\[/ s/^[[:space:]]*$key[[:space:]]*=.*/$key = false/" "$config" ||
+    return 1
+  value=$(awk -v sec="[$section]" -v key="$key" '
+    {
+      clean=$0
+      sub(/\r$/, "", clean)
+    }
+    clean == sec { inside=1; next }
+    clean ~ /^\[/ { inside=0 }
+    inside && clean ~ "^[[:space:]]*" key "[[:space:]]*=" {
+      sub(/^[^=]*=[[:space:]]*/, "", clean)
+      gsub(/["\r]/, "", clean)
+      gsub(/[[:space:]]+$/, "", clean)
+      print clean
+      exit
+    }
+  ' "$config")
+  [ -z "$value" ] || [ "$value" = false ]
+}
+force_legacy_gpu_controls_off() {
+  force_config_flag_off function DisableQcomGpu &&
+    force_config_flag_off Other AdjQcomBus_dcvs
+}
+stop_screen_watcher() {
+  if [ -n "${SCREEN_PID:-}" ]; then
+    kill "$SCREEN_PID" 2>/dev/null
+    SCREEN_PID=
+  fi
+  pid="$(cat "$SD/screen_aware.pid" 2>/dev/null)"
+  case "$pid" in
+    ''|*[!0-9]*) ;;
+    *)
+      cmdline=
+      [ -r "/proc/$pid/cmdline" ] &&
+        cmdline="$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+      case "$cmdline" in
+        *screen_aware.sh*)
+          kill "$pid" 2>/dev/null
+          tries=0
+          while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 10 ]; do
+            sleep 0.1
+            tries=$((tries + 1))
+          done
+          kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+          ;;
+      esac
+      ;;
+  esac
+  rm -f "$SD/screen_aware.pid"
+}
+start_screen_watcher() {
+  stop_screen_watcher
+  if [ -f "$MODDIR/vtools/screen_aware.sh" ]; then
+    sh "$MODDIR/vtools/screen_aware.sh" watch >/dev/null 2>&1 &
+    SCREEN_PID=$!
+    log_service "屏幕状态感知已启动（PID $SCREEN_PID）"
+  fi
+}
+restore_snapshot_on_exit() {
+  [ -s "$SD/snapshot/sysfs.snap" ] || return 0
+  [ -f "$MODDIR/vtools/snapshot.sh" ] || return 0
+  sh "$MODDIR/vtools/snapshot.sh" restore >> "$SERVICE_LOG" 2>&1 ||
+    log_service "还原接管前原始状态存在失败项，请查看上方 snapshot 记录"
+}
 cleanup_service() {
+  stop_screen_watcher
   if [ -n "$DPID" ]; then
     kill "$DPID" 2>/dev/null
     wait "$DPID" 2>/dev/null
     [ "$(cat "$SD/daemon.pid" 2>/dev/null)" = "$DPID" ] && rm -f "$SD/daemon.pid"
   fi
+  restore_snapshot_on_exit
   [ "$(cat "$SD/service.pid" 2>/dev/null)" = "$SUPERVISOR_PID" ] && rm -f "$SD/service.pid"
 }
 trap cleanup_service 0
 trap 'exit 0' HUP INT TERM
-# The result is kernel/boot specific; probe again once after each reboot.
-rm -f "$SD/gpu_idle_timer.unsupported"
 rm -f "$SD/daemon.restart"
 chmod 0755 "$MODDIR"/vtools/*.sh "$MODDIR/MW_CpuSpeedController"
 if ! cp -f "$MODDIR/vtools/powercfg.sh" /data/powercfg.sh; then
@@ -141,12 +220,15 @@ if ! chmod 0755 /data/powercfg.sh; then
   exit 1
 fi
 [ -f "$SD/config.txt" ] || echo balance > "$SD/config.txt"
-# 开机后按当前档位同步 GPU 空闲保持时间；不修改 MIUI 温控。
+if ! force_legacy_gpu_controls_off; then
+  log_service "无法关闭预编译守护进程的旧版 GPU 控制开关；停止启动"
+  exit 1
+fi
 current_mode=$(cat "$SD/config.txt" 2>/dev/null)
 case "$current_mode" in
   powersave|balance|performance|fast)
     sh /data/powercfg.sh "$current_mode" >> "$SERVICE_LOG" 2>&1 ||
-      log_service "模式/GPU 状态同步失败：$current_mode"
+      log_service "模式状态同步失败：$current_mode"
     ;;
   *)
     log_service "检测到非法或缺失模式 '${current_mode:-<empty>}'，恢复为 balance"
@@ -159,6 +241,13 @@ case "$current_mode" in
     ;;
 esac
 
+# 接管前快照：必须在守护进程首次应用配置之前完成（每 boot 只取一次，见 snapshot.sh take）
+if [ -f "$MODDIR/vtools/snapshot.sh" ]; then
+  sh "$MODDIR/vtools/snapshot.sh" take >> "$SERVICE_LOG" 2>&1 ||
+    log_service "接管前原始状态快照失败（继续启动）"
+fi
+start_screen_watcher
+
 restart_delay=2
 while :; do
   if [ "$(cat "$SD/daemon.restart" 2>/dev/null)" = "restart" ]; then
@@ -167,6 +256,7 @@ while :; do
     log_service "收到 WebUI 重启请求，立即启动守护进程"
   fi
 
+  rotate_log "$SD/log.txt" 1048576
   "$MODDIR/MW_CpuSpeedController" &
   DPID=$!
   printf '%s\n' "$DPID" > "$SD/daemon.pid"
@@ -196,12 +286,15 @@ while :; do
     continue
   fi
 
-  log_service "守护进程意外退出（exit $daemon_status）；切换到 balance 后自动重试"
+  log_service "守护进程意外退出（exit $daemon_status）；先还原接管前原始状态，再切换到 balance 后自动重试"
+  restore_snapshot_on_exit
   sh /data/powercfg.sh balance >> "$SERVICE_LOG" 2>&1 ||
-    log_service "异常退出后的 balance/GPU 恢复失败"
+    log_service "异常退出后恢复 balance 失败"
   if [ "$(cat "$SD/config.txt" 2>/dev/null)" != "balance" ]; then
     log_service "模式文件未能恢复为 balance；等待后重试恢复"
   fi
+  # 让屏幕感知按当前亮灭屏重新同步一次（息屏时自动回省电、亮屏时清理陈旧记录）
+  rm -f "$SD/screen_state.last"
   sh "$MODDIR/vtools/desc.sh"
   log_service "${restart_delay} 秒后重试守护进程"
   waited=0

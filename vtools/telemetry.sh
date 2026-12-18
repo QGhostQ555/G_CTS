@@ -80,8 +80,13 @@ csv_quote() {
 # 输出一行 CSV
 sample() {
   mkdir -p "$DATA_DIR" 2>/dev/null || return 1
+  header='time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max'
+  # 首次采样或旧版表头（含 fps/jank 的 18 列）不一致时，归档旧文件并重写表头，避免新旧列混写
   if [ ! -s "$CSV_FILE" ]; then
-    printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max' > "$CSV_FILE" 2>/dev/null || return 1
+    printf '%s\n' "$header" > "$CSV_FILE" 2>/dev/null || return 1
+  elif [ "$(head -n 1 "$CSV_FILE" 2>/dev/null | tr -d '\r')" != "$header" ]; then
+    mv -f "$CSV_FILE" "$CSV_FILE.1" 2>/dev/null || :
+    printf '%s\n' "$header" > "$CSV_FILE" 2>/dev/null || return 1
   fi
   now="$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
   epoch="$(date +%s 2>/dev/null)"
@@ -111,7 +116,7 @@ sample() {
     *)
       if [ "$size" -gt $((MAX_KB * 1024)) ]; then
         mv -f "$CSV_FILE" "$CSV_FILE.1" 2>/dev/null || :
-        printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max' > "$CSV_FILE" 2>/dev/null || :
+        printf '%s\n' "$header" > "$CSV_FILE" 2>/dev/null || :
       fi
       ;;
   esac

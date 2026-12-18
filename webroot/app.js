@@ -250,7 +250,7 @@ fi
 PID=$(cat "$SD/screen_aware.pid" 2>/dev/null)
 AL=0
 case "$PID" in ''|*[!0-9]*) ;; *) kill -0 "$PID" 2>/dev/null && AL=1 ;; esac
-echo "SA|$EN|$AL|$(cat "$SD/screen_state.last" 2>/dev/null)|$(cut -d'|' -f1 "$SD/screen_prev_mode" 2>/dev/null)"
+echo "SA|$EN|$AL|$(cat "$SD/screen_state.last" 2>/dev/null)|$(cut -d'|' -f1 "$SD/screen_prev_mode" 2>/dev/null)|$(cut -d'|' -f1 "$SD/screen_call.active" 2>/dev/null)"
 SNAP="$SD/snapshot/sysfs.snap"
 if [ -s "$SNAP" ]; then
   N=$(awk '!/^#/ && NF {n++} END {print n+0}' "$SNAP")
@@ -312,7 +312,7 @@ echo "TM|$TM|$TML|$TCN|$TSZ|$TLST"`, 8000);
     return r.stdout;
   },
   async setScreenAware(on) {
-    const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\nenabled=${on ? 'true' : 'false'}\n`;
+    const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\n# skip_in_call：通话中保持当前档位、忽略屏幕亮灭；debounce_sec：屏幕状态稳定多久才切换\nenabled=${on ? 'true' : 'false'}\nskip_in_call=true\ndebounce_sec=2\n`;
     const r = await sh(`mkdir -p ${SD} && echo '${b64(text)}' | base64 -d > ${SD}/screen_aware.conf`);
     return r.errno === 0;
   },
@@ -508,7 +508,7 @@ function parseLive(t) {
   return o;
 }
 function parseExtras(t) {
-  const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
+  const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', inCall: false, snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
     tgEnabled: false, tgAlive: false, tgTemp: '', tgLevel: '',
     batEnabled: true, batAlive: false, batCap: '', batState: '', fpsEnabled: false, fpsAlive: false, fpsBoost: false, fpsVal: '', fpsJank: '',
     tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '' };
@@ -519,6 +519,7 @@ function parseExtras(t) {
       o.watcherAlive = f[2] === '1';
       o.state = (f[3] || '').trim();
       o.prev = (f[4] || '').trim();
+      o.inCall = (f[5] || '').trim() === '1';
     } else if (f[0] === 'SNAP') {
       o.snapExists = f[1] === '1';
       o.snapCount = +f[2] || 0;
@@ -994,8 +995,9 @@ function renderSet() {
   if (ex) saBits.push(`监听${ex.watcherAlive ? '运行中' : '未运行'}`);
   if (ex && ex.state === 'off') saBits.push('当前息屏');
   else if (ex && ex.state === 'on') saBits.push('当前亮屏');
+  if (ex && ex.inCall) saBits.push('通话中保持档位');
   if (ex && ex.prev && MID[ex.prev]) saBits.push('待恢复' + MID[ex.prev].name);
-  const saSub = `息屏自动切省电、亮屏恢复原档位${saBits.length ? ' · ' + saBits.join(' · ') : ''}；开关立即生效，无需重启`;
+  const saSub = `息屏自动切省电、亮屏恢复原档位；通话中保持当前档位、防抖 2 秒${saBits.length ? ' · ' + saBits.join(' · ') : ''}；开关立即生效，无需重启`;
   const snapSub = ex && ex.snapExists
     ? `已保存 ${ex.snapCount} 项原始值${ex.snapAt ? ' · ' + fmtTime(ex.snapAt) : ''}；异常退出与卸载时自动还原`
     : '尚未生成；开机服务启动守护进程前自动采集，异常退出与卸载时自动还原';

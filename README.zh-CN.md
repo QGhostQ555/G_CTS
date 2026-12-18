@@ -16,7 +16,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 功能开关（`[function]`） | `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`LaunchBoost`、`AffintySetter`、`CpuIdleScaling_Governor`，默认配置全部开启 |
 | 启动加速 `LaunchBoost` | 应用切换时把当前档位各簇频率上限 ×`FreqMulti`（默认 1.25，受硬件上限约束）持续 `BoostRateMs`（v6.1.39 起统一 1.2 秒），并抬高前台 `uclamp.min` 到 `UclampTopAppBoostMin` |
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
-| 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关 `$SD/screen_aware.conf`（默认开启） |
+| 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏；屏幕状态防抖 2 秒；开关 `$SD/screen_aware.conf`（默认开启） |
 | 温度保护（可选） | `vtools/thermal_guard.sh`：默认关闭；温度达到 `warn_temp`/`crit_temp` 自动降为 `warn_mode`/`crit_mode`，回落至 `cool_temp` 恢复原档位（回差防抖），手动切档进入 hold；只降不升；阈值与档位在 `$SD/thermal_guard.conf` |
 | 电量感知自动降档 | `vtools/battery_aware.sh`：默认开启；电量 ≤20% 自动切 `powersave` 并记录原档位，充电或 ≥25% 恢复（回差防抖）；手动切档进入 hold；阈值在 `$SD/battery_aware.conf` |
 | 帧率感知（FAS-lite） | `vtools/fps_aware.sh`：默认关闭；采样前台图层帧间隔，连续掉帧时临时抬高 `/dev/cpuctl/top-app/cpu.uclamp.min`（默认 60），连续恢复正常后恢复原值；不切档；参数在 `$SD/fps_aware.conf` |
@@ -205,8 +205,10 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - 默认开启：息屏时若当前档位不是 `powersave`，记录原档位后切到 `powersave`；亮屏时恢复原档位。
 - 息屏前已是 `powersave` 时不会重复切换，亮屏后保持 `powersave`。
 - 息屏期间用户手动换过档（包括手动切回 `powersave`，以 `config.txt` 内容/修改时间判断）时，亮屏不再覆盖用户选择，只在 `service.log` 留一行 `[screen]` 记录。
-- 开关文件：`/sdcard/Android/MW_CpuSpeedController/screen_aware.conf`，首次运行自动生成，内容 `enabled=true`；改为 `false` 即关闭，每轮重新读取，改完约 1 秒内生效，无需重启。
-- 状态文件：`screen_state.last`（上次判定的亮/灭屏）、`screen_prev_mode`（`原档位|记录时间戳`，仅息屏期间存在）、`screen_aware.pid`。
+- 通话中（`skip_in_call=true`，默认开）：检测到通话（`dumpsys telephony.registry` 的 `mCallState=2`，双卡任一卡为 2 即算；无该字段时回退 `dumpsys audio` 的 `MODE_IN_CALL`）期间忽略屏幕亮灭，保持当前档位不变，避免打电话时息屏/亮屏反复切档；进入通话时若此前已因息屏切到 `powersave`，先恢复一次原档位；通话结束后再按当前亮灭屏重新同步。
+- 防抖（`debounce_sec=2`，默认 2 秒）：新屏幕状态需持续稳定达到该秒数才执行切档，过滤短暂抖动；设为 0 关闭防抖。
+- 开关文件：`/sdcard/Android/MW_CpuSpeedController/screen_aware.conf`，首次运行自动生成，内容 `enabled=true`、`skip_in_call=true`、`debounce_sec=2`；改为 `false` 即关闭，每轮重新读取，改完约 1 秒内生效，无需重启。
+- 状态文件：`screen_state.last`（上次判定的亮/灭屏）、`screen_prev_mode`（`原档位|记录时间戳`，仅息屏期间存在）、`screen_call.active`（`1|上次检测时间戳`，仅通话期间存在）、`screen_state.pending`（防抖中的候选状态与起始时间戳）、`screen_aware.pid`。
 - 检测口径：优先读 `debug.tracing.screen_state`（`2` = 亮屏，`1/3/4` = 灭屏/Doze）；属性缺失或为 `0` 时回退扫描背光 `brightness` 节点；都读不到按亮屏处理，避免误进省电。
 - 日志：写入 `service.log`，行首带 `[screen]` 前缀。手动查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/screen_aware.sh status`。
 - WebUI：设置页「附加功能」卡片提供屏幕状态感知开关（直接写 `screen_aware.conf`，立即生效）和监听状态；日志页可切换到「服务日志」查看 `[screen]` 记录；息屏自动省电期间首页会提示亮屏后将恢复的档位。
@@ -267,7 +269,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | 组件 | 默认 | 轮询/唤醒 | 说明 |
 |---|---|---|---|
 | 调度守护进程 `MW_CpuSpeedController` | 运行 | inotify 事件驱动，无周期轮询 | 仅在档位/配置变化时写 sysfs |
-| `screen_aware.sh` | 开启 | 1 秒/次 `getprop debug.tracing.screen_state` | 纯 shell 解析配置，仅 1 次属性读取；保证息屏/亮屏及时切换 |
+| `screen_aware.sh` | 开启 | 1 秒/次 `getprop debug.tracing.screen_state`；通话检测仅在亮灭屏变化时或通话中每 3 秒查询一次 `dumpsys telephony.registry` | 纯 shell 解析配置，平时仅 1 次属性读取；通话检测按需触发，避免常驻 dumpsys 开销 |
 | `battery_aware.sh` | 开启 | 30 秒/次，读 `capacity`/`status` | 配置未变不重复解析；低电量自动省电反而省电 |
 | `telemetry.sh` | 开启 | 60 秒/次，读约 30 个 sysfs 节点 + 追加 1 行 CSV | 开销极小（每分钟 1 次采样） |
 | `thermal_guard.sh` | 关闭 | 关闭时 10 秒/次轻量检查；开启后 10 秒/次读电池温度 | 开销很小 |
@@ -359,7 +361,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `vtools/init_vtools.sh` | 安装时把 Scene JSON 与 `powercfg.sh` 部署到 `/data`，初始化共享模式文件。 |
 | `vtools/desc.sh` | 更新 root 管理器展示的设备、档位和守护进程状态。 |
 | `vtools/restart.sh` | 通过开机服务请求重启并确认新进程；服务未运行时提供 detached 启动回退（并补取快照、补启各监听服务）。 |
-| `vtools/screen_aware.sh` | 屏幕状态感知：息屏自动切 powersave 并记录原档位，亮屏恢复；尊重息屏期间手动切档；开关在 `$SD/screen_aware.conf`。 |
+| `vtools/screen_aware.sh` | 屏幕状态感知：息屏自动切 powersave 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏（`skip_in_call`），状态防抖 2 秒（`debounce_sec`）；开关在 `$SD/screen_aware.conf`。 |
 | `vtools/thermal_guard.sh` | 可选温度保护：`$SD/thermal_guard.conf` 配置阈值、回差与目标档位；默认关闭；只降不升；手动切档进入 hold。 |
 | `vtools/battery_aware.sh` | 电量感知自动降档：`$SD/battery_aware.conf`；≤20% 切省电、≥25% 或充电恢复；默认开启。 |
 | `vtools/fps_aware.sh` | 帧率感知（FAS-lite）：`$SD/fps_aware.conf`；掉帧时临时抬高前台 uclamp.min，回落后恢复；默认关闭。 |

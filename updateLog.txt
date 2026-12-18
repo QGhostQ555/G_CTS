@@ -1,3 +1,9 @@
+v6.1.47-Ghost
+- 修复 KSU 看不到「更新」按钮：旧版 KernelSU（v1.0.x～v3.0.x）模块更新检查使用带本地缓存的 OkHttp 且未设置 noCache，jsDelivr 对 update.json 返回 Cache-Control: max-age=604800（7 天），首次请求后旧版本号会被本地缓存 7 天；raw.githubusercontent.com 又常超时。module.prop 的 updateJson 改为 https://github.com/QGhostQ555/G_CTS/releases/latest/download/update.json（每次 Release 附带 update.json 资产，GitHub 302 响应 no-cache，自动指向最新版本）；仓库根目录 update.json 与 jsDelivr 仍同步，兼容旧版本已写入的地址。
+- 精简安装包：Release zip 只打包安装/运行所需文件（META-INF、module.prop、customize.sh、service.sh、uninstall.sh、MW_CpuSpeedController、conf/、vtools/、webroot/、LICENSE）；README、研究文档、updateLog.txt、.gitattributes、update.json、third_party 源码快照、vtools/ab_sample.sh 仅保留在仓库；包体由约 863 KB 降至约 572 KB（-34%）。
+- 文档更新：更新检测章节补充缓存原因、Release 资产地址与排查步骤（开启「检查模块更新」、清除管理器缓存、旧版本手动刷入一次）；文件说明补充发布包精简范围与许可证/源码说明。
+- update.json / module.prop 更新至 v6.1.47-Ghost（versionCode 20261088）。
+
 v6.1.46-Ghost
 - 屏幕状态感知修复通话冲突：新增通话检测（dumpsys telephony.registry 的 mCallState=2，双卡任一卡为 2 即算；无该字段时回退 dumpsys audio 的 MODE_IN_CALL），通话期间忽略屏幕亮灭、保持当前档位；进入通话时若此前已因息屏切到 powersave，先恢复一次原档位；通话结束后再按当前亮灭屏重新同步。screen_aware.conf 新增 skip_in_call（默认 true）。
 - 屏幕状态切换新增防抖 debounce_sec（默认 2 秒，0 关闭）：新状态需持续稳定达到该秒数才动作，过滤短暂亮灭抖动。

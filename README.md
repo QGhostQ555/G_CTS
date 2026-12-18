@@ -26,7 +26,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 5 个监听（屏幕感知/温度保护/电量感知/帧率感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
-| KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 `update.json`（jsDelivr 加速地址）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
+| KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 Release 最新 `update.json` 资产（`releases/latest/download/update.json`）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
 | 只读 A/B 采样器 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
 
@@ -54,22 +54,23 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 
 ## 模块更新检测（KernelSU / Magisk）
 
-- **原理**：`module.prop` 中写入 `updateJson=<url>`（本模块为 `https://cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json`）。管理器（KernelSU / KernelSU Next / Magisk / APatch 等支持 `updateJson` 的管理器）读取该 JSON，用其中的 `versionCode` 与本机 `module.prop` 的 `versionCode` 比较：
+- **原理**：`module.prop` 中写入 `updateJson=<url>`（本模块为 `https://github.com/QGhostQ555/G_CTS/releases/latest/download/update.json`，即每次 Release 附带的最新 `update.json` 资产）。管理器（KernelSU / KernelSU Next / Magisk / APatch 等支持 `updateJson` 的管理器）读取该 JSON，用其中的 `versionCode` 与本机 `module.prop` 的 `versionCode` 比较：
   - 远端 `versionCode` 大于本机且 `zipUrl` 非空 → 模块卡片在「卸载」按钮左侧显示「更新」按钮，点击直接下载 `zipUrl` 并安装（与 Release 附件同一个包）；
   - 否则不显示更新按钮（已是最新或模块被禁用/停用/待移除时管理器也会跳过检查）。
-- **`update.json` 字段**（仓库根目录，随版本更新）：
-  - `version`：显示版本号（如 `v6.1.44-Ghost`）
-  - `versionCode`：整数，必须大于本机才会提示更新（如 `20261085`）
+- **`update.json` 字段**（仓库根目录 + 每个 Release 的 `update.json` 资产，随版本同步更新）：
+  - `version`：显示版本号（如 `v6.1.47-Ghost`）
+  - `versionCode`：整数，必须大于本机才会提示更新（如 `20261088`）
   - `zipUrl`：更新包下载地址（指向对应 Release 的 zip）
   - `changelog`：更新说明地址（Release 页）
   - `homepage`：项目主页
-- **为什么用 jsDelivr**：部分网络环境访问 `raw.githubusercontent.com` 会超时，管理器请求 `updateJson` 只有约 5 秒超时，超时就不会出现更新按钮。`cdn.jsdelivr.net/gh/QGhostQ555/G_CTS@main/update.json` 在国内通常可直连；若 jsDelivr 不可达，可把 `module.prop` 的 `updateJson` 改为 `https://raw.githubusercontent.com/QGhostQ555/G_CTS/main/update.json`。每次发布新版本后会刷新 jsDelivr 缓存（`purge`）。
+- **为什么改用 GitHub Release 资产地址**：部分 KernelSU 版本（如 v1.0.x～v3.0.x）的模块更新检查使用带本地缓存的 OkHttp 且未设置 `noCache`；jsDelivr 对 `update.json` 返回 `Cache-Control: max-age=604800`（7 天），首次请求后会把旧版本号缓存 7 天，导致新版本发布后仍看不到「更新」按钮；`raw.githubusercontent.com` 又常超时/不可达。`https://github.com/QGhostQ555/G_CTS/releases/latest/download/update.json` 由 GitHub 302 跳转到当前最新 Release 的 `update.json` 资产，跳转响应为 `no-cache`，不会长期缓存，且随 Release 自动指向最新版本。仓库根目录的 `update.json` 与 jsDelivr 地址仍保持同步，兼容旧版本模块内已写入的 jsDelivr 地址（清理缓存或到期后可见）。
 - **看不到「更新」按钮时排查**：
-  1. 已安装模块版本号（`module.prop` 的 `versionCode`）是否低于 `update.json` 的 `versionCode`；
+  1. 已安装模块版本号（`module.prop` 的 `versionCode`）是否低于远端 `update.json` 的 `versionCode`；
   2. 模块是否处于启用状态（被禁用/待卸载/待重启更新时管理器不检查）；
-  3. 模块列表下拉刷新一次，或重启管理器；
-  4. 手机能否访问 `updateJson` 地址（浏览器打开看是否返回 JSON）；
-  5. 管理器版本是否支持 `updateJson`（较新的 KernelSU / Magisk 均支持）。
+  3. 管理器设置里是否开启「检查模块更新」（KernelSU 设置 → 检查模块更新，默认开启）；
+  4. 清除管理器应用缓存后重新进入模块页或下拉刷新（旧版管理器会缓存 jsDelivr 响应 7 天）；
+  5. 手机能否访问 `updateJson` 地址（浏览器打开应返回 JSON）；
+  6. 若当前安装的是 v6.1.46 及更早版本，其 `module.prop` 里仍是 jsDelivr 地址，被缓存时先手动刷入一次新包，之后即可用新地址自动检测。
 - **更新安装**：管理器会下载 zip 并调用模块安装器；安装器会备份旧 `config.ini`（保留最近 3 份）、归档旧 `service.log` 为 `service.log.old`，重启后生效。
 - WebUI 不再内置检查更新/下载页功能，更新统一由 KSU/Magisk 管理器处理。
 
@@ -333,8 +334,8 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 |---|---|
 | `README.md` | GitHub 首页入口（中英文项目简介）。 |
 | `README.zh-CN.md` | 本文：中文功能、交互、参数、文件和适配说明。 |
-| `module.prop` | root 模块 ID、名称、版本、版本号、作者、简介与 `updateJson`（指向 jsDelivr 的 `update.json`，供 KSU/Magisk 显示「更新」按钮）。 |
-| `update.json` | 模块更新清单：`version`、`versionCode`、`zipUrl`、`changelog`、`homepage`。 |
+| `module.prop` | root 模块 ID、名称、版本、版本号、作者、简介与 `updateJson`（指向 Release 最新 `update.json` 资产，供 KSU/Magisk 显示「更新」按钮）。 |
+| `update.json` | 模块更新清单：`version`、`versionCode`、`zipUrl`、`changelog`、`homepage`；仓库根目录与每个 Release 资产各一份。 |
 | `customize.sh` | 安装主流程：SoC 配置匹配、拷贝、I/O/CPUIdle 能力探测、policy 校验和 OPP 校准；升级时恢复旧版遗留的 GPU 原值记录。 |
 | `service.sh` | 开机后部署 Scene 入口、采集接管前快照、启动 5 个监听（屏幕/温度/电量/帧率/采样）并看护守护进程；意外退出时先还原原始状态，再回退到 balance 并退避重试；退出时结束各监听并还原快照。 |
 | `uninstall.sh` | 停止各监听（屏幕/温度/电量/帧率/采样）、开机服务与守护进程，还原接管前原始 sysfs 快照并清除模块部署文件；仅在发现旧版原值记录时尝试兼容恢复。 |
@@ -345,8 +346,10 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 | `CORE_FUNCTIONS.md` | 核心调度功能深度优化：EAS、cpuset、负载均衡、关键线程绑定、I/O 调度器、队列优化、CPUIdle、CFS/EAS 参数（含二进制可调边界与全 SoC 矩阵）。 |
 | `SOC_OPTIMIZATION.md` | 全 SoC 参数优化清单（P0 缺陷、P1 mdocs 频率、P2 规范化、P3 比例带归一）及实施状态。 |
 | `updateLog.txt` | 版本改动记录。 |
-| `LICENSE`（发布包需包含） | 上游 GPL-3.0 许可证文本。发布时保留原始许可证和作者声明。 |
-| `third_party/MW_CpuTurboScheduler-*-source.tar.gz`（发布包需包含） | 固定上游提交的源代码快照，用于提供预编译守护进程来源/对应源代码；构建来源仍应以实际二进制 provenance 核实。 |
+| `LICENSE`（发布包包含） | 上游 GPL-3.0 许可证文本。发布时保留原始许可证和作者声明。 |
+| `third_party/MW_CpuTurboScheduler-*-source.tar.gz`（仅仓库保留，不打入发布包） | 固定上游提交的源代码快照，用于提供预编译守护进程来源/对应源代码；源码随公开仓库提供，发布 zip 不再重复打包以减小体积。 |
+
+> **发布包精简**：Release 的 `G_CTS-*.zip` 只包含安装与运行所需文件（`META-INF/`、`module.prop`、`customize.sh`、`service.sh`、`uninstall.sh`、`MW_CpuSpeedController`、`conf/`、`vtools/`、`webroot/`、`LICENSE`）。`README*`、`CORE_FUNCTIONS.md`、`DEEP_RESEARCH.md`、`SOC_OPTIMIZATION.md`、`SUPPORTED_SOC.md`、`调度说明.md`、`updateLog.txt`、`.gitattributes`、`update.json`、`third_party/`、`vtools/ab_sample.sh` 仅保留在仓库中，不随安装包分发。
 
 ### `conf/`
 
@@ -395,7 +398,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 
 - 感谢 **小疣然** 分享和提供 SoC 调度配置参考。
 - 感谢 **MoWei** 发布 CpuTurboScheduler 公开模块和相关源码，本项目基于该项目继续修改。
-- 本项目保留上游作者信息；上游项目采用 GNU GPL v3。公开发布包含预编译守护进程的版本时，必须随附适用许可证文本和对应源代码/源码可获得方式。发行包中的 `third_party/` 快照固定到上游提交，二进制的实际构建来源仍建议由发布者核对。
+- 本项目保留上游作者信息；上游项目采用 GNU GPL v3。公开发布包含预编译守护进程的版本时，必须随附适用许可证文本和对应源代码/源码可获得方式。源码仓库中的 `third_party/` 快照固定到上游提交（发布 zip 不再重复打包，源码随公开仓库提供），二进制的实际构建来源仍建议由发布者核对。
 
 ## 相关文档
 

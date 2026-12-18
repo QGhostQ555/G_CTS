@@ -3,6 +3,7 @@ v6.1.48-Ghost
 - 删除温度保护（vtools/thermal_guard.sh）、电量感知自动降档（vtools/battery_aware.sh）、帧率感知 FAS-lite（vtools/fps_aware.sh）：移除 service.sh/restart.sh 启动逻辑、uninstall.sh 与旧版升级残留进程清理保留、WebUI 设置页卡片与开关、app.js/demo.js 对应状态解析与接口、customize.sh 安装摘要。
 - telemetry.sh 移除 fps/jank 两列（表头 18 列 → 16 列），report 不再汇总 FPS/掉帧；WebUI 数据采样说明同步。
 - 文档更新：README/调度说明移除三项功能说明并更新功耗表、监听数量（5 → 2）、档位优先级；DEEP_RESEARCH 顶部注明相关章节为历史记录；module.prop 描述去掉温度/电量/帧率守护。
+- 新增 changelog.txt（纯文本更新日志）并作为每个 Release 的资产；update.json 的 changelog 指向 releases/latest/download/changelog.txt，KSU 点击「更新」时拉取正文显示修复内容（原先指向 Release 网页 HTML 会显示乱码/获取失败）。
 - update.json / module.prop 更新至 v6.1.48-Ghost（versionCode 20261089）。
 
 v6.1.47-Ghost

@@ -36,6 +36,7 @@ stop_pidfile() {
 }
 
 # 先停开机服务看护与各监听服务，避免它们继续拉起守护进程或改写档位
+# （温度/电量/帧率监听为旧版遗留功能，一并清理其残留进程）
 stop_pidfile "$SD/thermal_guard.pid" "thermal_guard.sh"
 stop_pidfile "$SD/battery_aware.pid" "battery_aware.sh"
 stop_pidfile "$SD/fps_aware.pid" "fps_aware.sh"

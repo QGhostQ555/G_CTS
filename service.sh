@@ -221,6 +221,7 @@ start_aux_watcher() {
   fi
 }
 stop_app_watchers() {
+  # 兼容旧版升级：停止已移除功能（温度保护/电量感知/帧率感知）遗留的监听进程
   stop_aux_watcher thermal_guard.sh "$SD/thermal_guard.pid"
   stop_aux_watcher battery_aware.sh "$SD/battery_aware.pid"
   stop_aux_watcher fps_aware.sh "$SD/fps_aware.pid"
@@ -228,9 +229,6 @@ stop_app_watchers() {
 }
 start_app_watchers() {
   stop_app_watchers
-  start_aux_watcher thermal_guard.sh "温度保护服务"
-  start_aux_watcher battery_aware.sh "电量感知自动降档服务"
-  start_aux_watcher fps_aware.sh "帧率感知服务"
   start_aux_watcher telemetry.sh "数据采样服务"
 }
 restore_snapshot_on_exit() {

@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# G_CTS 数据采样：周期性记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率
+# G_CTS 数据采样：周期性记录档位、各 policy 频率/上限/调速器、电量、温度与前台 uclamp
 # 用法：telemetry.sh watch | tick | sample | status | report
 #
 # 配置（$SD/telemetry.conf）：
@@ -7,7 +7,7 @@
 # - interval=60（采样间隔秒，5-3600）
 # - max_kb=512（单个 CSV 超过该大小轮转为 status.csv.1）
 # 输出：$SD/telemetry/status.csv（首次采样自动写表头）
-# 列：time,epoch,mode,capacity,battery_temp,status,p0..p7,top_uclamp_min,top_uclamp_max,fps,jank
+# 列：time,epoch,mode,capacity,battery_temp,status,p0..p7,top_uclamp_min,top_uclamp_max
 #     其中 pN 为 "当前频率/上限/调速器"（如 1555200/1785600/walt），节点不存在则留空
 # 日志：$SD/service.log，行首 [telemetry] 前缀
 
@@ -38,7 +38,7 @@ ensure_conf() {
   [ -f "$CONF_FILE" ] && return 0
   mkdir -p "$SD" 2>/dev/null
   cat > "$CONF_FILE" <<'CONF'
-# G_CTS 数据采样：周期记录档位/频率/电量/温度/帧率，写入 $SD/telemetry/status.csv
+# G_CTS 数据采样：周期记录档位/频率/电量/温度，写入 $SD/telemetry/status.csv
 enabled=true
 interval=60
 max_kb=512
@@ -81,7 +81,7 @@ csv_quote() {
 sample() {
   mkdir -p "$DATA_DIR" 2>/dev/null || return 1
   if [ ! -s "$CSV_FILE" ]; then
-    printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max,fps,jank' > "$CSV_FILE" 2>/dev/null || return 1
+    printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max' > "$CSV_FILE" 2>/dev/null || return 1
   fi
   now="$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
   epoch="$(date +%s 2>/dev/null)"
@@ -102,12 +102,7 @@ sample() {
   done
   umin="$(read_value "$CPUCTL_DIR/top-app/cpu.uclamp.min")"
   umax="$(read_value "$CPUCTL_DIR/top-app/cpu.uclamp.max")"
-  fps=""; jank=""
-  if [ -s "$SD/fps_aware.state" ]; then
-    fps="$(cut -d'|' -f5 "$SD/fps_aware.state" 2>/dev/null | tr -d '\r\n ')"
-    jank="$(cut -d'|' -f6 "$SD/fps_aware.state" 2>/dev/null | tr -d '\r\n ')"
-  fi
-  line="$(csv_quote "$now"),$(csv_quote "$epoch"),$(csv_quote "$mode"),$(csv_quote "$cap"),$(csv_quote "$btemp"),$(csv_quote "$bstatus"),$(csv_quote "$pol0"),$(csv_quote "$pol1"),$(csv_quote "$pol2"),$(csv_quote "$pol3"),$(csv_quote "$pol4"),$(csv_quote "$pol5"),$(csv_quote "$pol6"),$(csv_quote "$pol7"),$(csv_quote "$umin"),$(csv_quote "$umax"),$(csv_quote "$fps"),$(csv_quote "$jank")"
+  line="$(csv_quote "$now"),$(csv_quote "$epoch"),$(csv_quote "$mode"),$(csv_quote "$cap"),$(csv_quote "$btemp"),$(csv_quote "$bstatus"),$(csv_quote "$pol0"),$(csv_quote "$pol1"),$(csv_quote "$pol2"),$(csv_quote "$pol3"),$(csv_quote "$pol4"),$(csv_quote "$pol5"),$(csv_quote "$pol6"),$(csv_quote "$pol7"),$(csv_quote "$umin"),$(csv_quote "$umax")"
   printf '%s\n' "$line" >> "$CSV_FILE" 2>/dev/null || return 1
   # 超过上限时轮转，只保留当前与上一份
   size="$(wc -c < "$CSV_FILE" 2>/dev/null | tr -d ' ')"
@@ -116,7 +111,7 @@ sample() {
     *)
       if [ "$size" -gt $((MAX_KB * 1024)) ]; then
         mv -f "$CSV_FILE" "$CSV_FILE.1" 2>/dev/null || :
-        printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max,fps,jank' > "$CSV_FILE" 2>/dev/null || :
+        printf '%s\n' 'time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max' > "$CSV_FILE" 2>/dev/null || :
       fi
       ;;
   esac
@@ -159,9 +154,6 @@ cmd_report() {
         tempsum[mode]+=temp; tempn[mode]++
         if (temp>tempmax[mode]) tempmax[mode]=temp
       }
-      fps=unq($17); jank=unq($18)
-      if (fps!="") { fpssum[mode]+=fps; fpsn[mode]++ }
-      if (jank!="") { janksum[mode]+=jank; jankn[mode]++ }
       for (i=0;i<8;i++) {
         v=unq($(7+i)); if (v=="") continue
         split(v, a, "/")
@@ -174,8 +166,6 @@ cmd_report() {
         printf "== 模式 %s：样本 %d", m, n[m]
         if (capn[m]>0) printf "，平均电量 %.0f%%", capsum[m]/capn[m]
         if (tempn[m]>0) printf "，平均温度 %.1f℃，最高 %.1f℃", tempsum[m]/tempn[m]/10, tempmax[m]/10
-        if (fpsn[m]>0) printf "，平均FPS %.1f", fpssum[m]/fpsn[m]
-        if (jankn[m]>0) printf "，平均掉帧 %.3f", janksum[m]/jankn[m]
         printf "\n"
         for (i=0;i<8;i++) {
           if (cn[m,i]>0) printf "   policy%d 平均当前 %.0f MHz（上限 %.0f MHz）\n", i, csum[m,i]/cn[m,i]/1000, mmax[m,i]/1000

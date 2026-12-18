@@ -150,19 +150,21 @@ cmd_take() {
   return 0
 }
 
-# 返回值：0 成功；1 写入失败（或调度器未切换）；2 节点缺失/不可写跳过；3 已写入但读回值不同（如内核钳制）
+# 返回值：0 成功；1 写入失败（或调度器未切换）；2 节点缺失跳过；
+#         3 已写入但读回值不同（如内核钳制）；4 节点存在但不可写（权限/只读/内核拒绝）跳过
 restore_one() {
   path="$1"
   val="$2"
   [ -e "$path" ] || return 2
   [ -w "$path" ] || return 2
-  if ! printf '%s' "$val" > "$path" 2>/dev/null; then
+  # 注意重定向顺序：先 2>/dev/null 再 > path，否则 shell 打开 path 失败时的报错会漏到日志
+  if ! printf '%s' "$val" 2>/dev/null > "$path"; then
     # 部分内核把 cpufreq/uclamp 节点设为 0444（或 root 域被拒）；尝试临时放开权限后重试
     old_mode="$(stat -c %a "$path" 2>/dev/null)"
     chmod 0644 "$path" 2>/dev/null
-    if ! printf '%s' "$val" > "$path" 2>/dev/null; then
+    if ! printf '%s' "$val" 2>/dev/null > "$path"; then
       [ -n "$old_mode" ] && chmod "$old_mode" "$path" 2>/dev/null
-      return 1
+      return 4
     fi
     [ -n "$old_mode" ] && chmod "$old_mode" "$path" 2>/dev/null
   fi
@@ -192,8 +194,9 @@ cmd_restore() {
     [ "$quiet" -eq 0 ] && echo "snapshot: 无接管前快照，跳过还原"
     return 0
   fi
-  ok=0; skip=0; warn=0; fail=0
+  ok=0; skip=0; warn=0; fail=0; denied=0
   failed_list=""
+  denied_list=""
   while IFS='|' read -r path val; do
     case "$path" in ''|'#'*) continue ;; esac
     restore_one "$path" "$val"
@@ -202,12 +205,14 @@ cmd_restore() {
       0) ok=$((ok + 1)) ;;
       2) skip=$((skip + 1)) ;;
       3) warn=$((warn + 1)) ;;
+      4) denied=$((denied + 1)); denied_list="$denied_list $path" ;;
       *) fail=$((fail + 1)); failed_list="$failed_list $path" ;;
     esac
   done < "$SNAP_FILE"
   if [ "$quiet" -eq 0 ]; then
     echo "snapshot: 原始状态还原完成 ok=$ok skip=$skip warn=$warn fail=$fail"
     [ "$warn" -gt 0 ] && echo "snapshot: 已写入但读回不同（可能被内核钳制，不计失败）"
+    [ "$denied" -gt 0 ] && echo "snapshot: 跳过不可写节点 $denied 项（权限/只读/内核拒绝）：$denied_list"
     [ "$fail" -gt 0 ] && echo "snapshot: 以下节点还原失败：$failed_list"
   fi
   [ "$fail" -eq 0 ]

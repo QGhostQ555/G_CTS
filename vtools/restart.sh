@@ -106,15 +106,6 @@ while [ "$i" -lt 12 ]; do
     if [ -f "$MODDIR/vtools/screen_aware.sh" ] && ! screen_watcher_alive; then
       setsid nohup sh "$MODDIR/vtools/screen_aware.sh" watch >/dev/null 2>&1 &
     fi
-    if [ -f "$MODDIR/vtools/thermal_guard.sh" ] && ! aux_watcher_alive "$SD/thermal_guard.pid"; then
-      setsid nohup sh "$MODDIR/vtools/thermal_guard.sh" watch >/dev/null 2>&1 &
-    fi
-    if [ -f "$MODDIR/vtools/battery_aware.sh" ] && ! aux_watcher_alive "$SD/battery_aware.pid"; then
-      setsid nohup sh "$MODDIR/vtools/battery_aware.sh" watch >/dev/null 2>&1 &
-    fi
-    if [ -f "$MODDIR/vtools/fps_aware.sh" ] && ! aux_watcher_alive "$SD/fps_aware.pid"; then
-      setsid nohup sh "$MODDIR/vtools/fps_aware.sh" watch >/dev/null 2>&1 &
-    fi
     if [ -f "$MODDIR/vtools/telemetry.sh" ] && ! aux_watcher_alive "$SD/telemetry.pid"; then
       setsid nohup sh "$MODDIR/vtools/telemetry.sh" watch >/dev/null 2>&1 &
     fi

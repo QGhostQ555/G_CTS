@@ -418,11 +418,9 @@ say "  接口部署   已写入 /data/powercfg.sh 与 /data/powercfg.json"
 say "  温控策略   厂商温控保持启用；不锁 CPU 最低频率、不改 GPU"
 
 sec "附加功能默认状态"
-say "  · 屏幕状态感知       开启  （息屏自动省电、亮屏恢复原档位）"
-say "  · 电量感知自动降档   开启  （电量 ≤20% 切省电，≥25% 或充电恢复）"
-say "  · 温度保护           关闭  （默认 43℃ 降均衡 / 45℃ 降省电 / 40℃ 恢复）"
-say "  · 帧率感知 FAS-lite  关闭  （掉帧时临时抬高前台 uclamp.min，回落后恢复）"
-say "  · 以上均可在 WebUI → 设置 → 附加功能 中开关，修改立即生效"
+say "  · 屏幕状态感知       开启  （息屏自动省电、亮屏恢复原档位；通话中保持档位、防抖 2 秒）"
+say "  · 数据采样           开启  （每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv）"
+say "  · 以上可在 WebUI → 设置 → 附加功能 中开关，修改立即生效"
 sh "$MODPATH/vtools/desc.sh" "$MODPATH/module.prop" 2>/dev/null
 
 rm -rf "$MODPATH/conf"

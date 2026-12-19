@@ -690,19 +690,29 @@ async function setMode(id) {
   }
   // 立刻按配置刷新模式上限（不等待 sysfs）
   renderHome(); renderTune(); tickPaint();
-  const checks = [250, 450, 700, 1000];
+  const checks = [250, 450, 700, 1000, 1500];
   let live = null;
   let measured = [];
   let violations = [];
-  for (const delay of checks) {
-    await new Promise(resolve => setTimeout(resolve, delay));
+  const verify = async () => {
     live = parseLive(await api.live());
     measured = S.clusters.map(c => {
       const expected = capOf(id, c), actual = live.pol[c.policy]?.max || 0;
       return { expected, actual };
     }).filter(x => x.expected > 0 && x.actual > 0);
     violations = measured.filter(x => x.actual > x.expected);
-    if (live.pid && live.mode === id && measured.length && !violations.length) break;
+    return !!(live.pid && live.mode === id && measured.length && !violations.length);
+  };
+  let ok = false;
+  for (const delay of checks) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    if (await verify()) { ok = true; break; }
+  }
+  // 首次校验未对齐时（如瞬时频率覆盖/守护进程读取延迟）补写一次模式并复检
+  if (!ok) {
+    try { await api.setMode(id); } catch {}
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await verify();
   }
   S.live = live;
   S.running = !!live?.pid;

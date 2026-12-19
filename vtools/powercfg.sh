@@ -47,6 +47,15 @@ case "$1" in
     write_mode "$1"
     exit $?
     ;;
+  # Scene 兼容别名：pedestal（底座/高性能）→ performance；auto（自动）→ balance
+  pedestal)
+    write_mode performance
+    exit $?
+    ;;
+  auto)
+    write_mode balance
+    exit $?
+    ;;
   init)
     [ -s "$SD/config.txt" ] || write_mode balance
     exit $?

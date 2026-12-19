@@ -13,13 +13,13 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 安装期能力探测 | 探测块设备队列 `scheduler`/`iostats`/`nomerges` 共同支持项、CPUIdle `available_governors` 与可写性；不满足的开关自动关闭并在 WebUI 隐藏 |
 | 配置备份 | 安装/升级前备份旧 `config.ini`（保留最近 3 份 `config.ini.bak.*`）；WebUI 保存时保留 `config.ini.last` |
 | 调度守护进程 | 预编译 `MW_CpuSpeedController` 监听 `config.txt`/`config.ini`，按当前档位写入 cpufreq 上限/下限/governor、uclamp、调速器参数、cpuset、EAS/CFS 参数、cgroup/stune、I/O、CPUIdle、UFS/网络开关等 |
-| 功能开关（`[function]`） | `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`LaunchBoost`、`AffintySetter`、`CpuIdleScaling_Governor`，默认配置全部开启 |
-| 启动加速 `LaunchBoost` | 应用切换时把当前档位各簇频率上限 ×`FreqMulti`（默认 1.25，受硬件上限约束）持续 `BoostRateMs`（v6.1.39 起统一 1.2 秒），并抬高前台 `uclamp.min` 到 `UclampTopAppBoostMin` |
+| 功能开关（`[function]`） | `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`AffintySetter`、`CpuIdleScaling_Governor` 默认开启；`LaunchBoost` 自 v6.1.49 起默认关闭（可在 WebUI 调校→全局功能开启） |
+| 启动加速 `LaunchBoost` | **默认关闭**（v6.1.49 起；开启后会在应用切换/亮屏时把当前档位各簇上限 ×`FreqMulti` 1.25 持续 `BoostRateMs`，可能与模式切换/息屏恢复竞争导致上限被旧值覆盖，故默认不启用）；需要时可在 WebUI 调校→全局功能开启 |
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏；屏幕状态防抖 2 秒；开关 `$SD/screen_aware.conf`（默认开启） |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
 | WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
-| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`，Scene 可切换四档、读取共享状态并按应用接管档位（本模块不内置应用规则） |
+| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，WebUI/脚本切档会同步写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance` 别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 2 个监听（屏幕感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
@@ -122,7 +122,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `[LaunchBoost] UclampTopAppBoostMin` | 启动加速期间前台应用的 uclamp 下限，0–100 配置刻度。 |
 | `ufsClkGate` / `NetWorkOpt` | 模式级 UFS 时钟门控和网络优化布尔值。当前 31 个配置统一为 省电/均衡 `ufsClkGate=true`、性能/极速 `false`；`NetWorkOpt` 仅极速为 `true`。 |
 | `ParamSchedPath3/4` | `hispeed_load`：10 个 walt 配置 92/86/76/66，其余 schedutil 配置 95/90/80/70；`pl`（仅 walt 配置，0/1/1/1）；节点不存在时守护进程写入失败跳过。 |
-| `[function] LaunchBoost` / `AffintySetter` / `CpuIdleScaling_Governor` / `EasScheduler` | 当前 31 个配置均为 `true`；`AffintySetter` 与其它绑核模块冲突时可在 WebUI 关闭。 |
+| `[function] LaunchBoost` / `AffintySetter` / `CpuIdleScaling_Governor` / `EasScheduler` | `LaunchBoost` 当前 31 个配置均为 `false`（默认关闭，避免与模式切换竞争）；其余为 `true`。`AffintySetter` 与其它绑核模块冲突时可在 WebUI 关闭。 |
 | `[EasSchedulerValue]` | 31 个配置统一 `sched_min_granularity_ns=2000000`、`sched_wakeup_granularity_ns=1500000`、`sched_nr_migrate=32`、`sched_schedstats=0`；`sched_migration_cost_ns` 由二进制硬编码，无法配置。 |
 | `[CoreAllocation] cpusetCore` | 按拓扑校准为第二簇起点（4+3+1/4+4 为 4-7，6+2 为 6-7，8G2 为 3-7，8G3 为 2-7）；`cpuctlUclampBoostMin/Max` 统一 0/80；`sparePlan` 统一 `false`（语义未文档化，保守关闭）。 |
 **不要把一个机型的 policy 编号、devfreq 路径、governor 参数或 OPP 值直接套到另一台手机。** sysfs 节点可写仅代表具备尝试条件，不代表 SELinux、驱动或守护进程接受该值。
@@ -148,7 +148,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `ParamSchedPath4 = pl`（仅 walt 配置） | 0 | 1 | 1 | 1 |
 | `ufsClkGate` | true | true | false | false |
 | `NetWorkOpt` | false | false | false | true |
-| `LaunchBoost`（全局，分机型） | 生效：应用切换时短暂 ×1.25 上限；时长 S 级 1000 ms / A 级 1200 ms / B 级 1500 ms；`UclampTopAppBoostMin` S 级 25 / 其余 20 | 同左 | 同左 | 同左 |
+| `LaunchBoost`（全局，分机型） | 默认关闭；开启后应用切换时短暂 ×1.25 上限；时长 S 级 1000 ms / A 级 1200 ms / B 级 1500 ms；`UclampTopAppBoostMin` S 级 25 / 其余 20 | 同左 | 同左 | 同左 |
 
 > 说明：`ParamSchedPath1/2` 在不同配置中 `up_rate_limit_us` / `down_rate_limit_us` 的顺序可能不同（MTK 系为 Path1=down、Path2=up），以各 conf 实际映射为准；上表按语义（升/降）列出，SDM8G2 的 rate_limit 特例已统一为标准模板。分机型等级：**S 级** = SDM8G2/8G3/8Elite、MTK9200/9200+/9300+/9400+；**A 级** = SDM8G1/8G1+/888/7G3/7G3+/7G2+/865/870、MTK9000/8400Ultra/8300/8300Ultra；**B 级** = 其余 12 个配置。`EasSchedulerValue`：全部 31 个配置统一 `sched_min_granularity_ns=2000000`、`sched_wakeup_granularity_ns=1500000`、`sched_nr_migrate=32`、`sched_schedstats=0`。`CpuIdle.current_governor`：骁龙配置 `qcom-cpu-lpm`，联发科配置 `menu`，安装器按 `available_governors` 回退校验。
 
@@ -254,7 +254,7 @@ sh /data/adb/modules/MW_CpuTurboScheduler/vtools/snapshot.sh restore
 - 关闭状态的监听改为 10 秒退避，待机唤醒次数大幅下降。
 
 ### 亮屏/性能侧
-- S/A 级 uclamp 抬升（均衡 top-app min 20/15、性能前台 max 75/70）与 `LaunchBoost`（S 级 1000 ms、A 级 1200 ms、B 级 1500 ms，×1.25 上限）会让重负载/应用切换瞬间功耗略增，属预期取舍；待机时守护进程不触发 LaunchBoost，不影响待机功耗。
+- S/A 级 uclamp 抬升（均衡 top-app min 20/15、性能前台 max 75/70）会让重负载瞬间功耗略增，属预期取舍。`LaunchBoost` 默认关闭；如需开启（WebUI 调校→全局功能），应用切换瞬间功耗会略增。
 - 想进一步压待机功耗：可在 WebUI → 设置 → 附加功能 关闭「数据采样」（不需要采样时）；「屏幕状态感知」建议保留。
 
 ## SoC 配置文件索引

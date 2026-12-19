@@ -109,6 +109,9 @@ while [ "$i" -lt 12 ]; do
     if [ -f "$MODDIR/vtools/telemetry.sh" ] && ! aux_watcher_alive "$SD/telemetry.pid"; then
       setsid nohup sh "$MODDIR/vtools/telemetry.sh" watch >/dev/null 2>&1 &
     fi
+    if [ -f "$MODDIR/vtools/sys_tune.sh" ]; then
+      sh "$MODDIR/vtools/sys_tune.sh" apply "$(cat "$SD/config.txt" 2>/dev/null)" >/dev/null 2>&1
+    fi
     sh "$MODDIR/vtools/desc.sh" >/dev/null 2>&1
     echo "running"
     exit 0

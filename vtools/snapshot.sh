@@ -112,12 +112,38 @@ collect_all() {
     snap_node "$f"
   done
 
-  # 块设备 I/O 队列
+  # 系统参数补全（sys_tune.sh）覆盖的节点：VM / WALT / 网络
+  for f in \
+    "$S"/proc/sys/vm/swappiness \
+    "$S"/proc/sys/vm/dirty_ratio \
+    "$S"/proc/sys/vm/dirty_background_ratio \
+    "$S"/proc/sys/vm/extra_free_kbytes \
+    "$S"/proc/sys/vm/watermark_scale_factor \
+    "$S"/proc/sys/walt/sched_ravg_window \
+    "$S"/proc/sys/walt/sched_init_task_load \
+    "$S"/proc/sys/walt/sched_upmigrate \
+    "$S"/proc/sys/walt/sched_downmigrate \
+    "$S"/proc/sys/net/ipv4/tcp_congestion_control \
+    "$S"/proc/sys/net/ipv4/tcp_fastopen \
+    "$S"/proc/sys/net/ipv4/tcp_rmem \
+    "$S"/proc/sys/net/ipv4/tcp_wmem; do
+    snap_node "$f"
+  done
+
+  # CPUIdle 各状态 disable（sys_tune.sh 在性能/极速档可能禁用最深 state）
+  for f in "$S"/sys/devices/system/cpu/cpu[0-9]*/cpuidle/state*/disable; do
+    snap_node "$f"
+  done
+
+  # 块设备 I/O 队列（scheduler 记录当前生效项 + 队列参数）
   for qdir in "$S"/sys/block/*/queue; do
     [ -d "$qdir" ] || continue
     snap_scheduler "$qdir"
     snap_node "$qdir/iostats"
     snap_node "$qdir/nomerges"
+    snap_node "$qdir/read_ahead_kb"
+    snap_node "$qdir/nr_requests"
+    snap_node "$qdir/rq_affinity"
   done
 }
 

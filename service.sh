@@ -287,6 +287,11 @@ if [ -f "$MODDIR/vtools/snapshot.sh" ]; then
   sh "$MODDIR/vtools/snapshot.sh" take >> "$SERVICE_LOG" 2>&1 ||
     log_service "接管前原始状态快照失败（继续启动）"
 fi
+# 系统参数补全（I/O 队列 / VM / WALT / 网络 / CPUIdle）必须在快照采集之后执行
+if [ -f "$MODDIR/vtools/sys_tune.sh" ]; then
+  sh "$MODDIR/vtools/sys_tune.sh" apply "$(cat "$SD/config.txt" 2>/dev/null)" >> "$SERVICE_LOG" 2>&1 ||
+    log_service "系统参数补全应用失败（继续启动）"
+fi
 start_screen_watcher
 start_app_watchers
 

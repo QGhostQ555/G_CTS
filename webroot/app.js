@@ -250,6 +250,17 @@ if [ -s "$SNAP" ]; then
 else
   echo "SNAP|0|0||"
 fi
+ST=1
+if [ -r "$SD/sys_tune.conf" ]; then
+  V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/sys_tune.conf" | tr -d ' "\\r' | head -n1)
+  case "$V" in false|FALSE|False|0|off|no) ST=0 ;; esac
+fi
+echo "ST|$ST|$(cat "$SD/sys_tune.state" 2>/dev/null | tr -d '\\r\\n')"
+PC=0
+[ -f /data/powercfg.json ] && PC=1
+PE=0
+[ -x /data/powercfg.sh ] && PE=1
+echo "PC|$PC|$(cat "$SD/config.txt" 2>/dev/null | tr -d '\\r\\n ')|$PE"
 TM=1
 if [ -r "$SD/telemetry.conf" ]; then
   V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/telemetry.conf" | tr -d ' "\\r' | head -n1)
@@ -269,8 +280,50 @@ fi
 echo "TM|$TM|$TML|$TCN|$TSZ|$TLST"`, 8000);
     return r.stdout;
   },
+  async telemetryCsv() { const r = await sh(`tail -n 600 ${SD}/telemetry/status.csv 2>/dev/null`); return r.stdout || ''; },
+  async defaultConfig() { const r = await sh(`cat ${MOD}/config.default.ini 2>/dev/null`); return r.stdout || ''; },
+  async snapshotStatus() { const r = await sh(`sh ${MOD}/vtools/snapshot.sh status 2>&1`, 10000); return r.stdout || ''; },
+  async snapshotRestore() {
+    const r = await sh(`sh ${MOD}/vtools/snapshot.sh restore 2>&1`, 20000);
+    return { ok: r.errno === 0, out: ((r.stdout || '') + (r.stderr || '')).trim() };
+  },
+  async diag() {
+    const r = await sh(`SD=${SD}
+MOD=${MOD}
+out="$SD/diag-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$out" || exit 1
+cp -f "$SD/config.ini" "$out/" 2>/dev/null
+cp -f "$SD/config.default.ini" "$out/" 2>/dev/null
+cp -f "$MOD/module.prop" "$out/" 2>/dev/null
+cp -f "$MOD/profile" "$out/" 2>/dev/null
+tail -n 300 "$SD/service.log" > "$out/service.log" 2>/dev/null
+tail -n 300 "$SD/log.txt" > "$out/daemon.log" 2>/dev/null
+{
+  echo "== mode =="; cat "$SD/config.txt" 2>/dev/null
+  echo "== sys_tune =="; sh "$MOD/vtools/sys_tune.sh" status 2>&1
+  echo "== snapshot =="; sh "$MOD/vtools/snapshot.sh" status 2>&1
+  echo "== cpufreq =="
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do [ -d "$p" ] || continue; echo "\${p##*/} cur=$(cat $p/scaling_cur_freq 2>/dev/null) max=$(cat $p/scaling_max_freq 2>/dev/null) gov=$(cat $p/scaling_governor 2>/dev/null)"; done
+  echo "== screen =="; getprop debug.tracing.screen_state 2>/dev/null
+  echo "== telemetry =="; sh "$MOD/vtools/telemetry.sh" status 2>&1
+} > "$out/sysfs.txt" 2>&1
+if tar -czf "$out.tar.gz" -C "$SD" "$(basename "$out")" 2>/dev/null; then rm -rf "$out"; echo "$out.tar.gz"; else echo "$out"; fi`, 20000);
+    return (r.stdout || '').trim().split('\n').pop() || '';
+  },
+  async setSysTune(on) {
+    const v = on ? 'true' : 'false';
+    const r = await sh(`SD=${SD}
+CONF="$SD/sys_tune.conf"
+mkdir -p "$SD"
+if [ ! -f "$CONF" ]; then
+  printf '%s\\n' '# G_CTS 系统参数补全（默认开启）' "enabled=${v}" 'io=true' 'vm=true' 'walt=true' 'net=true' 'cpuidle=true' > "$CONF"
+else
+  awk -v v='${v}' 'BEGIN{d=0} /^enabled=/{print "enabled=" v; d=1; next} {print} END{if(!d) print "enabled=" v}' "$CONF" > "$CONF.tmp" && mv -f "$CONF.tmp" "$CONF"
+fi`);
+    return r.errno === 0;
+  },
   async setScreenAware(on) {
-    const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\n# skip_in_call：通话中保持当前档位、忽略屏幕亮灭；debounce_sec：屏幕状态稳定多久才切换\nenabled=${on ? 'true' : 'false'}\nskip_in_call=true\ndebounce_sec=2\n`;
+    const text = `# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\n# skip_in_call：通话中保持当前档位、忽略屏幕亮灭；debounce_sec：屏幕状态稳定多久才切换\n# off_delay_sec：确认息屏后延迟切省电（防误触）；skip_*：充电/音频/导航时跳过息屏省电\nenabled=${on ? 'true' : 'false'}\nskip_in_call=true\ndebounce_sec=2\noff_delay_sec=3\nskip_when_charging=true\nskip_media=true\nskip_navigation=true\n`;
     const r = await sh(`mkdir -p ${SD} && echo '${b64(text)}' | base64 -d > ${SD}/screen_aware.conf`);
     return r.errno === 0;
   },
@@ -330,7 +383,7 @@ const S = {
   info: null, ini: null, mode: 'balance', running: false, demo: false, ready: false, error: null,
   page: 'home', tab: 'mode', edit: 'balance', live: null, busy: false, saving: false,
   logs: null, logLv: 'ALL', logQ: '', logSrc: 'daemon', open: { freq: true },
-  extras: null,
+  extras: null, chartMetric: 'temp',
   clusters: [], profile: '', soc: null,
 };
 
@@ -431,7 +484,8 @@ function parseLive(t) {
 }
 function parseExtras(t) {
   const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', inCall: false, snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
-    tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '' };
+    tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '',
+    sysTuneEnabled: true, sysTuneLast: '', sceneReady: false, sceneMode: '', sceneEntry: false };
   String(t || '').split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
     if (f[0] === 'SA') {
@@ -451,6 +505,13 @@ function parseExtras(t) {
       o.tmCount = +f[3] || 0;
       o.tmSize = +f[4] || 0;
       o.tmLast = (f[5] || '').trim();
+    } else if (f[0] === 'ST') {
+      o.sysTuneEnabled = f[1] === '1';
+      o.sysTuneLast = (f[2] || '').trim();
+    } else if (f[0] === 'PC') {
+      o.sceneReady = f[1] === '1';
+      o.sceneMode = (f[2] || '').trim();
+      o.sceneEntry = f[3] === '1';
     }
   });
   return o;
@@ -626,8 +687,15 @@ function renderHome() {
       <div class="meta"><span>硬件 ${fmtG(c.hw)}</span><span data-gov></span></div></div>`).join('')}
     <div class="legend-row"><span><b></b>当前</span><span><b class="l"></b>系统允许上限</span></div>
     <div class="chips" style="margin-top:12px" id="chips"></div>
+  </section>
+  <h2 class="sec">采样曲线</h2>
+  <section class="card" id="tmcard">
+    <div class="seg" role="tablist">${[['temp', '温度'], ['cap', '电量'], ['freq', '频率']].map(([k, n]) => `<button class="press ${S.chartMetric === k ? 'on' : ''}" data-chart="${k}" role="tab">${n}</button>`).join('')}</div>
+    <div id="tmchart" style="margin-top:10px;min-height:120px;color:var(--primary)"><div class="hint">加载采样数据…</div></div>
+    <div class="hint" id="tmhint" style="margin-top:6px"></div>
   </section>`;
   tickPaint();
+  loadTelemetryChart();
 }
 const pct = (v, max) => (max ? clamp((v / max) * 100, 0, 100) : 0).toFixed(1);
 function tickPaint() {
@@ -853,7 +921,7 @@ function renderSet() {
   else if (ex && ex.state === 'on') saBits.push('当前亮屏');
   if (ex && ex.inCall) saBits.push('通话中保持档位');
   if (ex && ex.prev && MID[ex.prev]) saBits.push('待恢复' + MID[ex.prev].name);
-  const saSub = `息屏自动切省电、亮屏恢复原档位；通话中保持当前档位、防抖 2 秒${saBits.length ? ' · ' + saBits.join(' · ') : ''}；开关立即生效，无需重启`;
+  const saSub = `息屏自动切省电、亮屏恢复原档位；通话中保持档位、防抖 2 秒、息屏延迟 3 秒、充电/音频/导航时跳过${saBits.length ? ' · ' + saBits.join(' · ') : ''}；开关立即生效，无需重启`;
   const snapSub = ex && ex.snapExists
     ? `已保存 ${ex.snapCount} 项原始值${ex.snapAt ? ' · ' + fmtTime(ex.snapAt) : ''}；异常退出与卸载时自动还原`
     : '尚未生成；开机服务启动守护进程前自动采集，异常退出与卸载时自动还原';
@@ -866,6 +934,11 @@ function renderSet() {
     if (ex.tmLast) tmBits.push('最近 ' + ex.tmLast.slice(0, 19).replace('T', ' '));
   }
   const tmSub = `每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关约 10 秒内生效`;
+  const stOn = ex ? ex.sysTuneEnabled : true;
+  const stSub = `补全守护进程无法写入的节点：I/O 队列、VM 内存（按 RAM 分档）、WALT、网络、CPUIdle${ex && ex.sysTuneLast ? ' · 上次 ' + ex.sysTuneLast.replace('|', ' @ ') : ''}；修改后下次切档/开机生效`;
+  const sceneSub = ex
+    ? `接口 ${ex.sceneReady ? '已部署 /data/powercfg.json' : '未检测到 /data/powercfg.json'} · 入口 ${ex.sceneEntry ? '/data/powercfg.sh 可用' : '/data/powercfg.sh 缺失'} · state 当前值：${ex.sceneMode || '未知'}`
+    : '读取中…';
   p.innerHTML = `
   <h2 class="sec">外观</h2>
   <section class="card"><div class="seg" role="radiogroup">${th.map(([k, n, i]) => `<button class="press ${prefs.theme === k ? 'on' : ''}" data-theme="${k}" role="radio" aria-checked="${prefs.theme === k}">${ic(i)}${n}</button>`).join('')}</div>
@@ -879,11 +952,17 @@ function renderSet() {
     <button class="item press" data-act="backup">${ic('down')}<div class="grow"><div class="t">备份当前配置</div><div class="s">保存一份带时间戳的副本</div></div></button>
     <button class="item press" data-act="restore">${ic('history')}<div class="grow"><div class="t">从备份恢复</div><div class="s">选择备份或上次保存前的版本</div></div></button>
     <button class="item press" data-act="restoreDefault">${ic('undo')}<div class="grow"><div class="t">恢复出厂配置</div><div class="s">还原为模块为本机生成的默认档位</div></div></button>
+    <button class="item press" data-act="cfgcheck">${ic('doc')}<div class="grow"><div class="t">配置校验与差异</div><div class="s">对比默认模板，检查未知键与设备不支持的参数</div></div></button>
+    <button class="item press" data-act="snapview">${ic('info')}<div class="grow"><div class="t">查看接管前快照</div><div class="s">显示快照项数、时间与文件路径</div></div></button>
+    <button class="item press" data-act="snaprestore">${ic('history')}<div class="grow"><div class="t">手动还原接管前快照</div><div class="s">将快照中的原始 sysfs 值写回（排查/卸载前使用）</div></div></button>
+    <button class="item press" data-act="diag">${ic('save')}<div class="grow"><div class="t">导出诊断包</div><div class="s">打包 config.ini、日志、关键 sysfs 与状态到 $SD/diag-*.tar.gz</div></div></button>
     <button class="item press" data-act="restart">${ic('power')}<div class="grow"><div class="t">重启调度守护进程</div><div class="s">${S.running ? '当前运行中' : '当前未运行'}</div></div></button></section>
   <h2 class="sec">附加功能</h2>
   <section class="card" style="padding-top:4px;padding-bottom:4px">
     <div class="item"><div class="grow"><div class="t">屏幕状态感知</div><div class="s">${esc(saSub)}</div></div><button class="switch" role="switch" aria-checked="${saOn}" data-act="togglescreen" aria-label="屏幕状态感知"></button></div>
     <div class="item"><div class="grow"><div class="t">数据采样</div><div class="s">${esc(tmSub)}</div></div><button class="switch" role="switch" aria-checked="${tmOn}" data-act="toggletm" aria-label="数据采样"></button></div>
+    <div class="item"><div class="grow"><div class="t">系统参数补全</div><div class="s">${esc(stSub)}</div></div><button class="switch" role="switch" aria-checked="${stOn}" data-act="togglesys" aria-label="系统参数补全"></button></div>
+    <div class="item"><div class="grow"><div class="t">Scene 接口状态</div><div class="s">${esc(sceneSub)}</div></div></div>
     <div class="item"><div class="grow"><div class="t">接管前原始状态快照</div><div class="s">${esc(snapSub)}</div></div></div>
   </section>
   <h2 class="sec">关于</h2>
@@ -894,6 +973,130 @@ function renderSet() {
     <div class="kv"><span>作者</span><span>Ghost（基于 MoWei 二改）</span></div>
     <p class="hint" style="margin:8px 0 0">本模块不内置模式切换入口；模式由 Scene 等外部工具通过 /data/powercfg.sh 接管，本页面用于查看状态与调校参数。</p></section>`;
 }
+/* ───────── 采样曲线（纯前端，读取 telemetry/status.csv） ───────── */
+function parseCsvLine(line) {
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+function chartSvg(points, unit, colorVar) {
+  const W = 600, H = 150, L = 42, R = 12, T = 12, B = 22;
+  if (points.length < 2) return `<div class="hint">样本不足（至少需要 2 条，每 60 秒采样一次）</div>`;
+  const vals = points.map(p => p.v);
+  let mn = Math.min(...vals), mx = Math.max(...vals);
+  if (mn === mx) { mn -= 1; mx += 1; }
+  const pad = (mx - mn) * 0.12; mn -= pad; mx += pad;
+  const px = i => L + (i / (points.length - 1)) * (W - L - R);
+  const py = v => T + (1 - (v - mn) / (mx - mn)) * (H - T - B);
+  const poly = points.map((p, i) => `${px(i).toFixed(1)},${py(p.v).toFixed(1)}`).join(' ');
+  const grid = [0, 0.5, 1].map(t => {
+    const y = (T + t * (H - T - B)).toFixed(1);
+    const v = (mx - t * (mx - mn));
+    return `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" stroke="currentColor" stroke-opacity=".15" stroke-dasharray="3 3"/><text x="${L - 5}" y="${+y + 3}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity=".6">${v.toFixed(v >= 100 ? 0 : 1)}</text>`;
+  }).join('');
+  const first = points[0], last = points[points.length - 1];
+  const hm = t => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const lastDot = `<circle cx="${px(points.length - 1).toFixed(1)}" cy="${py(last.v).toFixed(1)}" r="3" fill="currentColor"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="150" role="img" aria-label="采样曲线">
+    ${grid}${poly ? `<polyline points="${poly}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${lastDot}
+    <text x="${L}" y="${H - 5}" font-size="10" fill="currentColor" fill-opacity=".6">${hm(first.t)}</text>
+    <text x="${W - R}" y="${H - 5}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity=".6">${hm(last.t)} · ${last.v.toFixed(last.v >= 100 ? 0 : 1)}${unit}</text>
+  </svg>`;
+}
+async function loadTelemetryChart() {
+  if (S.page !== 'home' || !S.ready || S.error) return;
+  let csv = '';
+  try { csv = await api.telemetryCsv(); } catch { /* ignore */ }
+  const box = $('#tmchart'), hint = $('#tmhint');
+  if (!box) return;
+  const lines = String(csv || '').replace(/\r/g, '').split('\n').filter(x => x.trim());
+  if (lines.length < 3) {
+    box.innerHTML = '<div class="hint">暂无采样数据（数据采样默认开启，每 60 秒记录一条）</div>';
+    if (hint) hint.textContent = '';
+    return;
+  }
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const f = parseCsvLine(lines[i]);
+    const epoch = +f[1]; if (!epoch || isNaN(epoch)) continue;
+    const tempRaw = +f[4]; const cap = +f[3];
+    const temp = isFinite(tempRaw) ? (tempRaw > 1000 ? tempRaw / 1000 : tempRaw / 10) : NaN;
+    let sum = 0, cnt = 0;
+    for (let p = 6; p <= 13; p++) {
+      const v = String(f[p] || '').split('/')[0];
+      const n = +v; if (n > 0) { sum += n; cnt++; }
+    }
+    const freq = cnt ? sum / cnt / 1000 : NaN;
+    rows.push({ t: epoch, temp, cap, freq, mode: f[2] || '' });
+  }
+  const metric = S.chartMetric || 'temp';
+  const cfg = { temp: ['temp', '°C'], cap: ['cap', '%'], freq: ['freq', ' MHz'] }[metric] || ['temp', '°C'];
+  const pts = rows.slice(-240).map(r => ({ t: r.t, v: r[cfg[0]] })).filter(p => isFinite(p.v));
+  box.innerHTML = chartSvg(pts, cfg[1]);
+  if (hint) {
+    const last = pts[pts.length - 1];
+    const modes = [...new Set(rows.slice(-240).map(r => MID[r.mode]?.name).filter(Boolean))];
+    hint.textContent = last
+      ? `最近 ${pts.length} 条样本${modes.length ? ' · 涉及档位：' + modes.join('/') : ''}${last ? ` · 最新 ${last.v.toFixed(last.v >= 100 ? 0 : 1)}${cfg[1]}` : ''}`
+      : '当前指标暂无有效数据';
+  }
+}
+
+/* ───────── 配置校验与差异 ───────── */
+async function showConfigCheck() {
+  const cur = S.ini;
+  let defText = '';
+  try { defText = await api.defaultConfig(); } catch { /* ignore */ }
+  const def = defText ? new Ini(defText) : null;
+  const issues = [], diffs = [];
+  if (def) {
+    cur.order.forEach(id => { if (!def.map[id]) issues.push(`非默认/未知键：[${cur.map[id].sec}] ${cur.map[id].key} = ${cur.map[id].v}`); });
+    def.order.forEach(id => {
+      const de = def.map[id], ce = cur.map[id];
+      if (!ce) diffs.push(`缺失键：[${de.sec}] ${de.key}（默认 ${de.v}）`);
+      else if (ce.v !== de.v) diffs.push(`已修改：[${ce.sec}] ${ce.key}：${de.v} → ${ce.v}`);
+    });
+  } else {
+    issues.push('未找到 config.default.ini，无法对比默认模板');
+  }
+  [['function', 'DisableQcomGpu'], ['Other', 'AdjQcomBus_dcvs'], ['function', 'GpuBoost']].forEach(([sec, key]) => {
+    if (cur.has(sec, key)) issues.push(`旧版 GPU 键（应移除）：[${sec}] ${key}`);
+  });
+  if (Array.isArray(MODES)) {
+    MODES.forEach(m => {
+      const g = cur.get(m.id, 'scaling_governor');
+      if (g) S.clusters.forEach(c => {
+        if (c.govs && c.govs.length && !c.govs.includes(g)) issues.push(`${MID[m.id]?.name || m.id} 调速器 ${g} 在 policy${c.policy} 不可用（可用：${c.govs.join('/')}）`);
+      });
+      S.clusters.forEach(c => {
+        const f = +cur.get(m.id, c.key + 'CoreMaxFreq', 0);
+        if (f > 0 && c.freqs && c.freqs.length && !c.freqs.includes(f)) issues.push(`${MID[m.id]?.name || m.id} ${c.name} 上限 ${f} 不在本机 OPP`);
+      });
+      ['UclampTopAppMin', 'UclampTopAppMax', 'UclampForeGroundMin', 'UclampForeGroundMax', 'UclampBackGroundMin', 'UclampBackGroundMax'].forEach(k => {
+        if (!cur.has(m.id, k)) return;
+        const v = +cur.get(m.id, k);
+        if (!isFinite(v) || v < 0 || v > 100) issues.push(`${MID[m.id]?.name || m.id} ${k}=${cur.get(m.id, k)} 超出 0-100`);
+      });
+    });
+  }
+  const ioSched = cur.get('IO_Settings', 'Scheduler');
+  if (ioSched && S.info.ios && S.info.ios.length && !S.info.ios.includes(ioSched)) issues.push(`I/O 调度器 ${ioSched} 本机不可用（可用：${S.info.ios.join('/')}）`);
+  const idleGov = cur.get('CpuIdle', 'current_governor');
+  if (idleGov && S.info.idle && S.info.idle.length && !S.info.idle.includes(idleGov)) issues.push(`CPUIdle 调速器 ${idleGov} 本机不可用（可用：${S.info.idle.join('/')}）`);
+  const list = (arr) => arr.length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6">${arr.slice(0, 40).map(x => `<li>${esc(x)}</li>`).join('')}${arr.length > 40 ? `<li>… 共 ${arr.length} 项</li>` : ''}</ul>` : '<div class="hint">无</div>';
+  const body = `<div style="font-size:13px;line-height:1.6"><b>异常/不支持项（${issues.length}）</b>${list(issues)}<div style="margin-top:10px"><b>与默认模板差异（${diffs.length}）</b>${list(diffs)}</div></div>`;
+  await dialog({ title: '配置校验与差异', body, acts: [{ t: '关闭', v: null }] });
+}
+
 /* ───────── 导航与分发 ───────── */
 const NAV = [['home', '调度', 'cpu'], ['tune', '调校', 'tune'], ['log', '日志', 'doc'], ['set', '设置', 'gear']];
 function renderNav() {
@@ -958,6 +1161,30 @@ async function doAct(a, el) {
       await refreshExtras(); rerenderAll();
       return toast(next ? '数据采样已开启' : '数据采样已关闭');
     }
+    case 'cfgcheck': { await showConfigCheck(); return; }
+    case 'snapview': {
+      const out = await api.snapshotStatus();
+      await dialog({ title: '接管前快照', body: `<pre style="white-space:pre-wrap;word-break:break-all;font-size:12px;line-height:1.6;margin:0">${esc(out || '无输出')}</pre>`, acts: [{ t: '关闭', v: null }] });
+      return;
+    }
+    case 'snaprestore': {
+      if (!(await confirmD('手动还原接管前快照？', '将把本次开机快照中的 sysfs 原始值写回；若守护进程仍在运行，部分参数会被重新应用。建议仅在排查或卸载前使用。', '还原', true))) return;
+      const r = await api.snapshotRestore();
+      await refreshExtras(); pollLive();
+      await dialog({ title: r.ok ? '还原完成' : '还原存在失败项', body: `<pre style="white-space:pre-wrap;word-break:break-all;font-size:12px;line-height:1.6;margin:0">${esc(r.out || '无输出')}</pre>`, acts: [{ t: '关闭', v: null }] });
+      return;
+    }
+    case 'diag': {
+      const p = await api.diag();
+      return toast(p ? '诊断包已导出：' + p : '导出失败（请检查存储空间/权限）');
+    }
+    case 'togglesys': {
+      const next = !(S.extras ? S.extras.sysTuneEnabled : true);
+      const ok = await api.setSysTune(next);
+      if (!ok) return toast('写入 sys_tune.conf 失败');
+      await refreshExtras(); rerenderAll();
+      return toast(next ? '系统参数补全已开启（下次切档/开机生效）' : '系统参数补全已关闭（已写入值保留到重启/快照还原）');
+    }
     case 'backup': { const n = await api.backup(); return toast(n ? '已备份：' + n.replace('config.ini.', '') : '备份失败'); }
     case 'restore': {
       const l = await api.backups(); if (!l.length) return toast('没有可用的备份');
@@ -985,12 +1212,13 @@ async function doAct(a, el) {
   }
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-nav],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
+  const t = e.target.closest('[data-nav],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-chart],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
   if (!t) return; const d = t.dataset;
   if (d.nav) showPage(d.nav);
   else if (d.acc) { S.open[d.acc] = !S.open[d.acc]; const c = t.closest('.card'); c.classList.toggle('open', S.open[d.acc]); t.setAttribute('aria-expanded', S.open[d.acc]); }
   else if (d.tab) { S.tab = d.tab; renderTune(); }
   else if (d.edit) { S.edit = d.edit; renderTune(); }
+  else if (d.chart) { S.chartMetric = d.chart; renderHome(); }
   else if (d.act) doAct(d.act, t);
   else if (d.lv) { S.logLv = d.lv; renderLog(); }
   else if (d.logsrc) { if (S.logSrc !== d.logsrc) { S.logSrc = d.logsrc; S.logs = null; renderLog(); loadLog(true); } }

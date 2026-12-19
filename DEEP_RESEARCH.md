@@ -402,3 +402,18 @@
 - 预编译 `MW_CpuSpeedController` 只认 `config.ini` 既有键，新增内核节点（`read_ahead_kb`/`nr_requests`/`rq_affinity`/`sched_latency_ns`/WALT 参数等）只能由脚本写入，且必须纳入 `snapshot.sh` 才能保证卸载/异常退出可还原。
 - 厂商温控（MIUI/ColorOS 等）保持启用，不做接管或禁用。
 - GPU 控制已移除，不再恢复；如需 GPU 调校交给 Scene 或专用模块。
+
+---
+
+## 18. v6.1.52 实施记录：P1/P2 路线落地（除 Rust 重写）
+
+| 项目 | 实施内容 |
+|---|---|
+| 系统参数补全 | 新增 `vtools/sys_tune.sh`：I/O 队列（`read_ahead_kb=128`/`nr_requests=128`/`rq_affinity=2`/`nomerges=2`/`iostats=0`）、VM（按 RAM 分档 swappiness/dirty_ratio/dirty_background_ratio/extra_free_kbytes/watermark_scale_factor）、WALT（`/proc/sys/walt` 存在时）、网络（bbr 可用时、`tcp_fastopen=3`、`tcp_rmem/wmem`）、CPUIdle（performance/fast 禁用最深 idle state）；`service.sh` 在快照之后调用、`powercfg.sh` 切档时按需调用、`restart.sh` 回退路径调用；`$SD/sys_tune.conf` 可关闭；WebUI 设置页开关与状态 |
+| 快照扩展 | `snapshot.sh` 增加 I/O 队列参数、VM、WALT、网络、CPUIdle `disable` 状态，确保新写入节点可还原 |
+| WebUI 采样图表 | 调度页新增「采样曲线」卡片：温度/电量/平均频率三种指标，SVG 折线（最近 240 条样本），纯前端读取 `telemetry/status.csv` |
+| 配置校验/差异 | 设置页「配置校验与差异」：对比 `config.default.ini`（新增/缺失/修改），标记未知键、旧版 GPU 键、不可用调速器/I/O/CPUIdle、频率不在本机 OPP、uclamp 越界 |
+| 快照/诊断/Scene | 设置页新增：查看接管前快照、手动还原快照（确认 + 结果展示）、导出诊断包（`$SD/diag-*.tar.gz`）、Scene 接口状态（`/data/powercfg.json`、`/data/powercfg.sh`、`state` 当前值） |
+| 屏幕状态感知增强 | `off_delay_sec=3` 息屏延迟（防误触/瞬时息屏）；`skip_when_charging`、`skip_media`（`dumpsys audio` 的 `state:started`）、`skip_navigation`（常见导航前台包名）默认开启 |
+| uclamp / AffintySetter | 31 个配置 `[powersave] UclampTopAppMax` 90→80；`SDM8G3` 的 `AffintySetter` 设为 `false`（8G3 小核仅 cpu0-1，守护进程固定绑 0-2 会含一个大核） |
+| 未实施 | 守护进程 Rust 重写（需独立工程、交叉编译与真机验证；现有脚本层已补齐可脚本化节点） |

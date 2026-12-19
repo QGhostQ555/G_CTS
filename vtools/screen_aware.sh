@@ -11,6 +11,9 @@
 #         保持当前档位不变，避免通话中息屏/亮屏来回切档；进入通话时若已因息屏切到 powersave，
 #         先恢复一次原档位；通话结束后再按当前亮灭屏重新同步。
 # - 防抖（debounce_sec=2，默认 2 秒）：屏幕状态需持续稳定达到该秒数才动作，过滤短暂抖动。
+# - 息屏延迟（off_delay_sec=3，默认 3 秒，0 关闭）：确认息屏后等待该秒数再切省电，防误触/瞬时息屏。
+# - 跳过条件（默认开启）：充电中不切省电（skip_when_charging）；检测到音频播放跳过（skip_media）；
+#   前台为导航应用跳过（skip_navigation）。仅在息屏切档时检查。
 # - 开关：$SD/screen_aware.conf 的 enabled=true/false（缺省 true，每轮 tick 重新读取，改完 1 秒内生效）。
 # - 日志：写入 $SD/service.log，行首带 [screen] 前缀。
 
@@ -29,6 +32,7 @@ PREV_FILE="$SD/screen_prev_mode"
 CONF_FILE="$SD/screen_aware.conf"
 CALL_FILE="$SD/screen_call.active"
 PENDING_FILE="$SD/screen_state.pending"
+OFF_SINCE_FILE="$SD/screen_off.since"
 CALL_RECHECK=3
 
 POWERCFG="${GCTS_POWERCFG:-}"
@@ -66,13 +70,17 @@ now_epoch() {
 ensure_conf() {
   [ -f "$CONF_FILE" ] && return 0
   mkdir -p "$SD" 2>/dev/null
-  printf '# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\n# 通话中保持当前档位、忽略亮灭屏（默认开启）\n# 屏幕状态持续稳定 debounce_sec 秒后才切换，过滤短暂抖动\nenabled=true\nskip_in_call=true\ndebounce_sec=2\n' > "$CONF_FILE" 2>/dev/null
+  printf '# G_CTS 屏幕状态感知：息屏自动切省电档，亮屏恢复原档位\n# 设为 false 可关闭此功能（修改后无需重启，1 秒内生效）\n# 通话中保持当前档位、忽略亮灭屏（默认开启）\n# 屏幕状态持续稳定 debounce_sec 秒后才切换，过滤短暂抖动\n# off_delay_sec：确认息屏后延迟切省电（防误触）；skip_*：充电/音频/导航时跳过息屏省电\nenabled=true\nskip_in_call=true\ndebounce_sec=2\noff_delay_sec=3\nskip_when_charging=true\nskip_media=true\nskip_navigation=true\n' > "$CONF_FILE" 2>/dev/null
 }
 
 load_conf() {
   ENABLED=1
   SKIP_CALL=1
   DEBOUNCE=2
+  OFF_DELAY=3
+  SKIP_CHARGING=1
+  SKIP_MEDIA=1
+  SKIP_NAV=1
   [ -r "$CONF_FILE" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line="$(printf '%s' "$line" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -95,6 +103,27 @@ load_conf() {
         case "$v" in
           ''|*[!0-9]*) ;;
           *) [ "$v" -le 10 ] && DEBOUNCE="$v" ;;
+        esac
+        ;;
+      off_delay_sec)
+        case "$v" in
+          ''|*[!0-9]*) ;;
+          *) [ "$v" -le 30 ] && OFF_DELAY="$v" ;;
+        esac
+        ;;
+      skip_when_charging)
+        case "$v" in
+          *[Ff][Aa][Ll][Ss][Ee]*|*[Oo][Ff][Ff]*|*0*) SKIP_CHARGING=0 ;;
+        esac
+        ;;
+      skip_media)
+        case "$v" in
+          *[Ff][Aa][Ll][Ss][Ee]*|*[Oo][Ff][Ff]*|*0*) SKIP_MEDIA=0 ;;
+        esac
+        ;;
+      skip_navigation)
+        case "$v" in
+          *[Ff][Aa][Ll][Ss][Ee]*|*[Oo][Ff][Ff]*|*0*) SKIP_NAV=0 ;;
         esac
         ;;
     esac
@@ -157,6 +186,39 @@ detect_call_active() {
   return 1
 }
 
+# 充电中（Charging/Full）
+is_charging() {
+  if [ -n "${GCTS_CHARGING_OVERRIDE:-}" ]; then
+    [ "$GCTS_CHARGING_OVERRIDE" = 1 ] && return 0 || return 1
+  fi
+  for f in /sys/class/power_supply/battery/status /sys/class/power_supply/bms/status; do
+    [ -r "$f" ] || continue
+    st="$(tr -d '\r\n ' < "$f" 2>/dev/null)"
+    case "$st" in Charging|charging|Full|full|CHARGING|FULL) return 0 ;; esac
+  done
+  return 1
+}
+
+# 检测到音频播放（AudioService 有 state:started 的播放器）
+detect_media_active() {
+  if [ -n "${GCTS_MEDIA_OVERRIDE:-}" ]; then
+    [ "$GCTS_MEDIA_OVERRIDE" = 1 ] && return 0 || return 1
+  fi
+  dumpsys audio 2>/dev/null | grep -q 'state:started'
+}
+
+# 前台为常见导航应用
+detect_navigation_active() {
+  if [ -n "${GCTS_NAV_OVERRIDE:-}" ]; then
+    [ "$GCTS_NAV_OVERRIDE" = 1 ] && return 0 || return 1
+  fi
+  out="$(dumpsys activity activities 2>/dev/null | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' | head -n 1)"
+  case "$out" in
+    *com.autonavi*|*com.baidu.BaiduMap*|*com.google.android.apps.maps*|*com.tencent.map*|*com.baidu.navi*|*navigation*|*com.waze*) return 0 ;;
+  esac
+  return 1
+}
+
 switch_mode() {
   target="$1"
   [ -n "$POWERCFG" ] && [ -f "$POWERCFG" ] || return 1
@@ -175,6 +237,18 @@ handle_screen_off() {
   fi
   if [ "$cur" = powersave ]; then
     rm -f "$PREV_FILE"
+    return 0
+  fi
+  if [ "$SKIP_CHARGING" -eq 1 ] && is_charging; then
+    log_screen "息屏：充电中，跳过自动省电"
+    return 0
+  fi
+  if [ "$SKIP_MEDIA" -eq 1 ] && detect_media_active; then
+    log_screen "息屏：检测到音频播放，跳过自动省电"
+    return 0
+  fi
+  if [ "$SKIP_NAV" -eq 1 ] && detect_navigation_active; then
+    log_screen "息屏：前台为导航应用，跳过自动省电"
     return 0
   fi
   if switch_mode powersave; then
@@ -264,7 +338,7 @@ tick() {
         if [ "$state" != "$last" ]; then
           printf '%s\n' "$state" > "$LAST_FILE" 2>/dev/null
         fi
-        rm -f "$PENDING_FILE"
+        rm -f "$PENDING_FILE" "$OFF_SINCE_FILE"
         return 0
       elif [ "$in_call" -eq 1 ]; then
         rm -f "$CALL_FILE" "$LAST_FILE" "$PENDING_FILE"
@@ -283,6 +357,7 @@ tick() {
 
   if [ "$state" = "$last" ]; then
     rm -f "$PENDING_FILE"
+    [ "$state" = on ] && rm -f "$OFF_SINCE_FILE"
     return 0
   fi
 
@@ -302,6 +377,25 @@ tick() {
       return 0
     fi
     rm -f "$PENDING_FILE"
+  fi
+
+  # 息屏延迟：确认息屏后需持续 off_delay_sec 秒才切省电；期间亮屏则取消
+  if [ "$state" = off ]; then
+    if [ "$OFF_DELAY" -gt 0 ]; then
+      now="$(now_epoch)"
+      since="$(cat "$OFF_SINCE_FILE" 2>/dev/null | tr -d '\r\n ')"
+      case "$since" in ''|*[!0-9]*) since=0 ;; esac
+      if [ "$since" -eq 0 ]; then
+        printf '%s\n' "$now" > "$OFF_SINCE_FILE" 2>/dev/null
+        return 0
+      fi
+      if [ "$now" -ne 0 ] && [ "$now" -ge "$since" ] && [ $((now - since)) -lt "$OFF_DELAY" ]; then
+        return 0
+      fi
+      rm -f "$OFF_SINCE_FILE"
+    fi
+  else
+    rm -f "$OFF_SINCE_FILE"
   fi
 
   printf '%s\n' "$state" > "$LAST_FILE" 2>/dev/null
@@ -335,7 +429,7 @@ cmd_status() {
   esac
   in_call=否
   [ -f "$CALL_FILE" ] && in_call=是
-  echo "screen_aware: enabled=$ENABLED skip_in_call=$SKIP_CALL debounce=${DEBOUNCE}s in_call=$in_call last_state=${state:-未知} prev_mode=${prev:-无} watcher_pid=${pid:-无} alive=$alive"
+  echo "screen_aware: enabled=$ENABLED skip_in_call=$SKIP_CALL debounce=${DEBOUNCE}s off_delay=${OFF_DELAY}s skip_charging=$SKIP_CHARGING skip_media=$SKIP_MEDIA skip_nav=$SKIP_NAV in_call=$in_call last_state=${state:-未知} prev_mode=${prev:-无} watcher_pid=${pid:-无} alive=$alive"
 }
 
 case "${1:-watch}" in

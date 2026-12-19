@@ -1,3 +1,11 @@
+v6.1.52-Ghost
+- 新增系统参数补全（vtools/sys_tune.sh）：I/O 队列 read_ahead_kb=128/nr_requests=128/rq_affinity=2/nomerges=2/iostats=0；VM 按 RAM 分档 swappiness/dirty_ratio/dirty_background_ratio/extra_free_kbytes/watermark_scale_factor；WALT（/proc/sys/walt 存在时）sched_ravg_window/sched_init_task_load/sched_upmigrate/sched_downmigrate；网络 bbr（可用时）/tcp_fastopen=3/tcp_rmem/tcp_wmem；CPUIdle 在 performance/fast 禁用最深 idle state。配置 $SD/sys_tune.conf，默认开启；service.sh 在快照后调用、powercfg.sh 切档时按需调用、restart.sh 回退路径调用；WebUI 设置页可开关与查看状态；snapshot.sh 扩展覆盖全部新节点。
+- WebUI 新增：调度页「采样曲线」（温度/电量/平均频率 SVG 折线，读 telemetry/status.csv）；设置页「配置校验与差异」（对比默认模板、未知键、不可用调速器/I/O/CPUIdle、非本机 OPP、uclamp 越界）、查看/手动还原接管前快照、导出诊断包（$SD/diag-*.tar.gz）、Scene 接口状态（powercfg.json/powercfg.sh/state 当前值）。
+- 屏幕状态感知增强：off_delay_sec=3 息屏延迟（防误触）；skip_when_charging、skip_media（dumpsys audio state:started）、skip_navigation（高德/百度/Google Maps/腾讯地图/Waze 等前台）默认开启；WebUI 写入默认配置同步。
+- 参数优化：31 个配置 [powersave] UclampTopAppMax 90→80；SDM8G3 [function] AffintySetter=false（小核仅 cpu0-1，避免固定绑 0-2 占大核）；demo 配置同步。
+- 文档：README/调度说明/DEEP_RESEARCH（新增第 18 节实施记录）同步；守护进程 Rust 重写未在本版实施（需独立工程与真机验证）。
+- update.json / module.prop 更新至 v6.1.52-Ghost（versionCode 20261093）。
+
 v6.1.51-Ghost
 - WebUI 移除切换模式入口：删除调度页「切换模式」四档卡片、api.setMode、setMode 校验/撤销逻辑与点击分发；调校页删除「设为当前模式」按钮，仅保留四档参数编辑；首页当前模式改为只读显示并继续轮询刷新实时频率/系统允许上限。模式切换统一由 Scene 通过 /data/powercfg.sh 接管（保留 pedestal/auto/igoned/init 别名）。
 - cpuset 参数修正：SDM8G3 restricted/system_background 由 0-5 改为小核簇 0-1（原范围含 A720 大核）；SDM8G2 system_background 由 0-3 改为 0-2（原范围含 cpu3 大核）。

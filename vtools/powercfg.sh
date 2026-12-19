@@ -39,6 +39,14 @@ write_mode() {
   fi
   printf 'MODE|%s|written\n' "$requested"
   [ -x "$DESC" ] && (sh "$DESC" >/dev/null 2>&1 &)
+  # 系统参数补全：仅当本次开机的快照已存在时触发，避免开机快照采集前改写原始值
+  if [ -f "$MOD/vtools/sys_tune.sh" ] && [ -s "$SD/snapshot/sysfs.snap" ]; then
+    bid="$(cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r\n')"
+    sbid="$(sed -n 's/^# boot_id=//p' "$SD/snapshot/sysfs.snap" 2>/dev/null | head -n1 | tr -d '\r')"
+    if [ -n "$bid" ] && [ "$bid" = "$sbid" ]; then
+      (sh "$MOD/vtools/sys_tune.sh" apply "$requested" >/dev/null 2>&1 &)
+    fi
+  fi
   return 0
 }
 

@@ -19,7 +19,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏；屏幕状态防抖 2 秒；开关 `$SD/screen_aware.conf`（默认开启） |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
 | WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
-| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，WebUI/脚本切档会同步写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance` 别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
+| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，WebUI/脚本切档会同步写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance`、`igoned`（保持当前档位）别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 2 个监听（屏幕感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |

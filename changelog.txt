@@ -1,5 +1,4 @@
-**v6.1.49-Ghost**
-- 修复切换模式后「系统允许上限」不跟随：LaunchBoost 的升频/恢复与模式切换竞争会把旧档位上限写回；31 个配置的 LaunchBoost 默认关闭（可在 WebUI 调校→全局功能手动开启）
-- 亮屏不再出现频率上限瞬时 ×1.25 抬升（LaunchBoost 默认关闭）
-- WebUI 模式切换校验窗口延长至 1.5 秒，首次未对齐会自动补写一次模式并复检
-- Scene 兼容：powercfg.sh 新增 pedestal→performance、auto→balance 别名；WebUI 切档继续同步写入 config.txt 供 Scene 读取
+**v6.1.50-Ghost**
+- WebUI「上限校验未通过」现在显示具体簇与实际/期望频率（如 小核 1.69>1.35 GHz），并在 2 秒后自动刷新首页上限
+- 若切到省电仍提示上限超限：确认已安装 v6.1.49+ 并重启，且 config.ini 中 [function] LaunchBoost = false（旧版 LaunchBoost 会在切档瞬间把上限 ×1.25）
+- Scene（星野 N1 2026.11）兼容：powercfg.sh 新增 igoned（保持当前档位）别名；继续通过 config.txt 同步当前模式

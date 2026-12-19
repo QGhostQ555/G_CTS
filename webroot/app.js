@@ -698,7 +698,7 @@ async function setMode(id) {
     live = parseLive(await api.live());
     measured = S.clusters.map(c => {
       const expected = capOf(id, c), actual = live.pol[c.policy]?.max || 0;
-      return { expected, actual };
+      return { name: c.name, expected, actual };
     }).filter(x => x.expected > 0 && x.actual > 0);
     violations = measured.filter(x => x.actual > x.expected);
     return !!(live.pid && live.mode === id && measured.length && !violations.length);
@@ -723,7 +723,12 @@ async function setMode(id) {
   if (!S.running) cpuResult = '守护进程未运行';
   else if (live.mode !== id) cpuResult = `档位未同步（当前 ${live.mode || '未知'}）`;
   else if (!measured.length) cpuResult = '运行态频率上限不可读取';
-  else if (violations.length) cpuResult = `上限校验未通过 ${violations.length}/${measured.length}`;
+  else if (violations.length) {
+    const detail = violations.map(v => `${v.name} ${fmtG(v.actual)}>${fmtG(v.expected)}`).join('，');
+    cpuResult = `上限校验未通过 ${violations.length}/${measured.length}（${detail} GHz）`;
+    // 可能是瞬时升频（如开启 LaunchBoost 时），稍后再刷新一次首页上限标记
+    setTimeout(pollLive, 2000);
+  }
   else {
     const lower = measured.filter(x => x.actual < x.expected).length;
     cpuResult = `上限校验通过 ${measured.length}/${measured.length}${lower ? `（${lower} 簇受更低系统上限约束）` : ''}`;

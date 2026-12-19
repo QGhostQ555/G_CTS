@@ -1,3 +1,9 @@
+v6.1.50-Ghost
+- 明确「上限校验未通过」提示：WebUI 现在会显示具体簇与数值（如「小核 1.69>1.35 GHz」）；若因开启 LaunchBoost 导致瞬时超限，2 秒后自动再刷新一次首页上限。该提示本质是实际 scaling_max_freq 高于档位配置，v6.1.49 默认关闭 LaunchBoost 并重启后不应再出现；若仍出现请确认 [function] LaunchBoost=false 且 daemon 已重启。
+- Scene（星野 Scene N1 2026.11，com.omarea.vtools）兼容补充：powercfg.sh 增加 igoned（保持当前档位）别名；Scene 该版本会读取 /data/powercfg.json 的 state 文件并通过其根守护进程 scheduler-status 获取当前模式，WebUI 切档继续写入同一 config.txt；pedestal/auto 别名保持。
+- 文档同步。
+- update.json / module.prop 更新至 v6.1.50-Ghost（versionCode 20261091）。
+
 v6.1.49-Ghost
 - 修复切换模式后系统允许上限不跟随：根因是 LaunchBoost 的升频/恢复线程与模式切换竞争——它按簇逐个写入升频上限并 sleep，期间模式切换（或息屏恢复）写入新档位上限后，Boost 结束又把旧档位上限写回，出现“模式=极速但上限仍是省电档”。自 v6.1.49 起 31 个配置的 [function] LaunchBoost 默认改为 false（可在 WebUI 调校→全局功能手动开启），消除亮屏/切应用时上限瞬时抬升与覆盖模式上限的问题；安装/升级会用新模板覆盖 config.ini（旧配置自动备份）。
 - WebUI 模式切换校验加强：校验窗口延长至 1.5 秒，若首次未对齐会自动补写一次模式并复检；仍会在提示中报告上限校验结果。

@@ -226,6 +226,12 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
   5. CPUIdle governor 仅在 `available_governors` 支持时写入。
 - 切换方式：WebUI → 设置 → 配置 → 「Rust 守护进程（实验）」开关，写入 `$SD/daemon.impl`（`rust` / `prebuilt`）并自动重启守护进程；`service.sh`/`restart.sh` 按该文件选择二进制，Rust 二进制缺失时自动回退预编译版。默认仍为 `prebuilt`，便于先对比验证。
 - 手动切换：`echo rust > /sdcard/Android/MW_CpuSpeedController/daemon.impl` 后执行 `sh /data/adb/modules/MW_CpuTurboScheduler/vtools/restart.sh`；切回 `prebuilt` 同理。
+- **日志与排查（v6.2.1+）**：Rust 守护进程日志写入 `$SD/log.txt`（WebUI → 日志 → 调度日志）：
+  - `INFO`：启动信息（版本/pid/路径）、识别到的簇、功能开关、每次模式切换逐簇输出「上限/调速器 成功|失败」；
+  - `WARNING`：任何节点写入失败都会记录路径、值与 errno（不再只在 DEBUG 隐藏）；`DEBUG`（WebUI 日志级别设为 DEBUG）记录每个节点写入明细；
+  - `$SD/daemon.stderr.log`：Rust 进程 stdout/stderr（启动失败/panic 会落在这里）。
+  - 写入改为 `O_WRONLY` 原始 open（不带 O_CREAT/O_TRUNC），失败若为 EACCES/EPERM/EROFS 会临时 `chmod 0644` 重试并恢复原权限，兼容部分 0444 sysfs 节点。
+  - 诊断命令：`/data/adb/modules/MW_CpuTurboScheduler/rust/MW_CpuSpeedController --check`（root 执行），输出 config.txt 模式、config.ini 字节数、各簇 policy 目录/配置上限/实际上限/配置与当前 governor、关键节点是否存在，不写任何节点。
 - 未覆盖：预编译二进制里未文档化的厂商硬编码优化（kgsl/game_opt/migt 等节点）不在 Rust 版内；`CoreAllocation` 的 `sparePlan`/`cpusetCore` 语义未文档化，暂不生效。
 
 ### 系统参数补全（`vtools/sys_tune.sh`）

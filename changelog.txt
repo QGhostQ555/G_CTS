@@ -1,4 +1,4 @@
-**v6.2.0-Ghost**
-- 新增 Rust 调度守护进程（daemon-rs/，静态 musl aarch64，约 408 KB），完整覆盖 config.ini/config.txt 现有功能：四档 cpufreq/uclamp/ParamSched/ufsClkGate/NetWorkOpt + EasScheduler/cpuset/LoadBalancing/AdjIOScheduler/CpuIdle/AffintySetter/LaunchBoost
-- 改进：LaunchBoost 单线程定时器（模式切换不再被旧上限覆盖）、sched_migration_cost_ns=0.5ms、I/O scheduler 写全部支持队列、AffintySetter 自适应小核簇（8G3 不再误绑大核）、CPUIdle governor 可用性校验
-- WebUI 设置 → 配置新增「Rust 守护进程（实验）」Material 开关，切换后自动重启；默认仍为预编译版，可随时切回
+**v6.2.1-Ghost**
+- 修复 Rust 守护进程频率不生效：sysfs 写入改为 O_WRONLY 原始 open，权限失败自动 chmod 0644 重试并恢复；失败写入以 WARNING 记录路径/值/errno
+- 守护进程日志增强：启动信息、识别到的簇、功能开关、每次切档逐簇输出上限/调速器成功或失败；DEBUG 记录每个节点；stderr 落盘 $SD/daemon.stderr.log
+- 新增诊断命令 rust/MW_CpuSpeedController --check（root 执行），查看当前模式、各簇配置/实际上限与节点存在性

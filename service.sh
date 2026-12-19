@@ -311,7 +311,10 @@ while :; do
   if [ "$daemon_impl" = "rust" ] && [ -x "$MODDIR/rust/MW_CpuSpeedController" ]; then
     DAEMON_BIN="$MODDIR/rust/MW_CpuSpeedController"
   fi
-  "$DAEMON_BIN" &
+  case "$DAEMON_BIN" in
+    */rust/*) "$DAEMON_BIN" >> "$SD/daemon.stderr.log" 2>&1 & ;;
+    *) "$DAEMON_BIN" & ;;
+  esac
   DPID=$!
   printf '%s\n' "$DPID" > "$SD/daemon.pid"
   sleep 3

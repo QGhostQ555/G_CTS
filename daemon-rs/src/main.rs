@@ -20,6 +20,7 @@ use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -205,16 +206,80 @@ impl Daemon {
         format!("{}{}", self.sysroot, abs)
     }
 
+    fn raw_write(path: &str, data: &[u8]) -> std::io::Result<()> {
+        let c = CString::new(path)
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "path contains NUL"))?;
+        // 用 O_WRONLY 打开（不带 O_CREAT/O_TRUNC），与 sysfs/procfs 写入惯例一致
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let n = unsafe { libc::write(fd, data.as_ptr() as *const libc::c_void, data.len()) };
+        let err = if n < 0 {
+            Some(std::io::Error::last_os_error())
+        } else if (n as usize) < data.len() {
+            Some(std::io::Error::new(
+                std::io::ErrorKind::WriteZero,
+                format!("short write {}/{}", n, data.len()),
+            ))
+        } else {
+            None
+        };
+        unsafe {
+            libc::close(fd);
+        }
+        match err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     fn write_node(&self, abs: &str, val: &str) -> bool {
         let path = self.p(abs);
         if !Path::new(&path).exists() {
+            self.logger.debug(&format!("节点不存在，跳过 {} = {}", abs, val));
             return false;
         }
-        match fs::write(&path, val.as_bytes()) {
-            Ok(_) => true,
+        match Self::raw_write(&path, val.as_bytes()) {
+            Ok(()) => {
+                self.logger.debug(&format!("写入 {} = {} 成功", abs, val));
+                true
+            }
             Err(e) => {
-                self.logger
-                    .debug(&format!("写入失败 {} = {}: {}", abs, val, e));
+                // 权限回退：部分内核 sysfs 为 0444，chmod 0644 重试后恢复原权限
+                let old_mode = fs::metadata(&path)
+                    .ok()
+                    .map(|m| m.permissions().mode() & 0o7777);
+                let can_retry = matches!(
+                    e.raw_os_error(),
+                    Some(libc::EACCES) | Some(libc::EPERM) | Some(libc::EROFS)
+                );
+                if can_retry {
+                    if let Ok(cpath) = CString::new(path.as_str()) {
+                        if unsafe { libc::chmod(cpath.as_ptr(), 0o644) } == 0 {
+                            let retry = Self::raw_write(&path, val.as_bytes());
+                            if let Some(old) = old_mode {
+                                if old != 0o644 {
+                                    let _ = unsafe { libc::chmod(cpath.as_ptr(), old as libc::mode_t) };
+                                }
+                            }
+                            if retry.is_ok() {
+                                self.logger.debug(&format!(
+                                    "写入 {} = {} 成功（chmod 回退）",
+                                    abs, val
+                                ));
+                                return true;
+                            }
+                        }
+                    }
+                }
+                self.logger.warn(&format!(
+                    "写入失败 {} = {}: {}（errno={:?}）",
+                    abs,
+                    val,
+                    e,
+                    e.raw_os_error()
+                ));
                 false
             }
         }
@@ -293,17 +358,26 @@ impl Daemon {
                 }
             }
             let max_v = self.ini.get_i64(mode, &max_key, 0);
+            let mut max_state = "未配置";
             if max_v > 0 {
                 if self.write_node(&format!("{}/scaling_max_freq", dir_abs), &max_v.to_string()) {
                     applied += 1;
+                    max_state = "成功";
+                } else {
+                    max_state = "失败";
                 }
             }
+            let mut gov_state = "未配置";
             if !governor.is_empty() {
-                self.write_node(&format!("{}/scaling_governor", dir_abs), &governor);
+                if self.write_node(&format!("{}/scaling_governor", dir_abs), &governor) {
+                    gov_state = "成功";
+                } else {
+                    gov_state = "失败";
+                }
             }
-            self.logger.debug(&format!(
-                "policy{} {}: min={} max={} gov={}",
-                c.policy, c.name, min_v, max_v, governor
+            self.logger.info(&format!(
+                "policy{} {}: 上限 {}（{}） 调速器 {}（{}） 最低 {}",
+                c.policy, c.name, max_v, max_state, governor, gov_state, min_v
             ));
         }
 
@@ -865,9 +939,61 @@ fn file_sig(path: &str) -> (u128, u64) {
     }
 }
 
+fn print_check(sd: &str, sysroot: &str) {
+    let ini = read_ini(sd).unwrap_or_default();
+    let mode = read_mode(sd);
+    println!("sd={} sysroot={} mode={}", sd, sysroot, mode);
+    println!("config.ini={} bytes", ini.raw.len());
+    let d = Daemon {
+        sysroot: sysroot.to_string(),
+        ini,
+        mode: mode.clone(),
+        logger: Logger {
+            path: "/dev/null".to_string(),
+            level: Level::Error,
+        },
+        boost: None,
+        top_app_last: String::new(),
+        last_boost: None,
+    };
+    let clusters = d.clusters();
+    if clusters.is_empty() {
+        println!("未解析到任何 CoreFramework policy（检查 config.ini 的 [CoreFramework]）");
+    }
+    for c in &clusters {
+        let dir = d.p(&d.policy_dir(&c.policy));
+        let max_v = d.ini.get_i64(&mode, &format!("{}CoreMaxFreq", c.name), 0);
+        let gov = d.ini.get_or(&mode, "scaling_governor", "");
+        let cur_max = fs::read_to_string(format!("{}/scaling_max_freq", dir))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|e| format!("读取失败({})", e));
+        let cur_gov = fs::read_to_string(format!("{}/scaling_governor", dir))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|e| format!("读取失败({})", e));
+        let exists = Path::new(&format!("{}/scaling_max_freq", dir)).exists();
+        println!(
+            "policy{} {}: dir_exists={} config_max={} actual_max={} config_gov={} actual_gov={}",
+            c.policy, c.name, exists, max_v, cur_max, gov, cur_gov
+        );
+    }
+    for p in [
+        "/dev/cpuctl/top-app/cpu.uclamp.min",
+        "/dev/cpuctl/top-app/cpu.uclamp.max",
+        "/proc/sys/kernel/sched_wakeup_granularity_ns",
+        "/sys/block/sda/queue/scheduler",
+    ] {
+        let full = d.p(p);
+        println!("{} exists={}", p, Path::new(&full).exists());
+    }
+}
+
 fn main() {
     let sd = std::env::var("GCTS_SD").unwrap_or_else(|_| DEFAULT_SD.to_string());
     let sysroot = std::env::var("GCTS_SYSROOT").unwrap_or_default();
+    if std::env::args().any(|a| a == "--check") {
+        print_check(&sd, &sysroot);
+        return;
+    }
     let _ = fs::create_dir_all(&sd);
     let ini = match read_ini(&sd) {
         Some(i) => i,
@@ -886,7 +1012,12 @@ fn main() {
         level: log_level,
     };
     let mode = read_mode(&sd);
-    logger.info("G_CTS Rust 守护进程启动（MW_CpuSpeedController-rs）");
+    logger.info(&format!(
+        "G_CTS Rust 守护进程启动（version 0.1.0, pid {}, sd={}, sysroot={}）",
+        std::process::id(),
+        sd,
+        if sysroot.is_empty() { "/" } else { sysroot.as_str() }
+    ));
     let mut d = Daemon {
         sysroot,
         ini,
@@ -906,6 +1037,24 @@ fn main() {
     d.top_app_last = fs::read_to_string(d.p("/dev/cpuset/top-app/tasks"))
         .or_else(|_| fs::read_to_string(d.p("/dev/cpuset/top-app/cgroup.procs")))
         .unwrap_or_default();
+    let cluster_desc = d
+        .clusters()
+        .iter()
+        .map(|c| format!("{}:policy{}", c.name, c.policy))
+        .collect::<Vec<_>>()
+        .join(", ");
+    d.logger
+        .info(&format!("识别到簇: {}", if cluster_desc.is_empty() { "无（检查 [CoreFramework]）" } else { cluster_desc.as_str() }));
+    d.logger.info(&format!(
+        "功能开关: EasScheduler={} cpuset={} LoadBalancing={} AdjIOScheduler={} CpuIdle={} AffintySetter={} LaunchBoost={}",
+        d.ini.get_bool("function", "EasScheduler", true),
+        d.ini.get_bool("function", "cpuset", true),
+        d.ini.get_bool("function", "LoadBalancing", true),
+        d.ini.get_bool("function", "AdjIOScheduler", true),
+        d.ini.get_bool("function", "CpuIdleScaling_Governor", true),
+        d.ini.get_bool("function", "AffintySetter", true),
+        d.ini.get_bool("function", "LaunchBoost", false),
+    ));
     d.apply_globals();
     d.apply_mode(&mode);
 

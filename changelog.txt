@@ -1,16 +1,5 @@
 **v6.1.49-Ghost**
 - 修复切换模式后「系统允许上限」不跟随：LaunchBoost 的升频/恢复与模式切换竞争会把旧档位上限写回；31 个配置的 LaunchBoost 默认关闭（可在 WebUI 调校→全局功能手动开启）
+- 亮屏不再出现频率上限瞬时 ×1.25 抬升（LaunchBoost 默认关闭）
 - WebUI 模式切换校验窗口延长至 1.5 秒，首次未对齐会自动补写一次模式并复检
 - Scene 兼容：powercfg.sh 新增 pedestal→performance、auto→balance 别名；WebUI 切档继续同步写入 config.txt 供 Scene 读取
-- 亮屏不再出现频率上限瞬时 ×1.25 抬升（LaunchBoost 默认关闭）
-
-**v6.1.48-Ghost**
-- 修复快照还原日志刷屏与误报：不再逐条输出 Permission denied；chmod 重试后仍不可写的节点改为「跳过」，不再误报还原失败
-- 删除温度保护、电量感知自动降档、帧率感知（FAS-lite）三项附加功能：脚本、开机服务、WebUI 开关与状态、安装摘要一并移除
-- 数据采样移除 fps/jank 两列（表头 18→16 列），旧版 18 列表头自动归档为 status.csv.1 并重写
-- 保留屏幕状态感知（通话中保持档位、防抖 2 秒）与数据采样
-- 安装包精简至 53 个文件约 559 KB
-
-**v6.1.47-Ghost**
-- 修复旧版 KSU 看不到「更新」按钮：updateJson 改用 Release 最新 update.json 资产，避开 jsDelivr 7 天缓存
-- 精简安装包：文档、third_party 源码快照、updateLog 等不再打入 zip

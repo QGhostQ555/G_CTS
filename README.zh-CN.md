@@ -58,7 +58,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
   - `version`：显示版本号（如 `v6.1.47-Ghost`）
   - `versionCode`：整数，必须大于本机才会提示更新（如 `20261088`）
   - `zipUrl`：更新包下载地址（指向对应 Release 的 zip）
-  - `changelog`：更新说明地址（Release 的 `changelog.txt` 纯文本资产；KSU 会拉取正文显示在更新确认弹窗中，因此不能用 GitHub Release 网页 HTML）
+  - `changelog`：更新说明地址（Release 的 `changelog.txt` 资产，只写当前最新版本的更新内容；KSU 会拉取正文显示在更新确认弹窗中，因此不能用 GitHub Release 网页 HTML）
   - `homepage`：项目主页
 - **为什么改用 GitHub Release 资产地址**：部分 KernelSU 版本（如 v1.0.x～v3.0.x）的模块更新检查使用带本地缓存的 OkHttp 且未设置 `noCache`；jsDelivr 对 `update.json` 返回 `Cache-Control: max-age=604800`（7 天），首次请求后会把旧版本号缓存 7 天，导致新版本发布后仍看不到「更新」按钮；`raw.githubusercontent.com` 又常超时/不可达。`https://github.com/QGhostQ555/G_CTS/releases/latest/download/update.json` 由 GitHub 302 跳转到当前最新 Release 的 `update.json` 资产，跳转响应为 `no-cache`，不会长期缓存，且随 Release 自动指向最新版本。仓库根目录的 `update.json` 与 jsDelivr 地址仍保持同步，兼容旧版本模块内已写入的 jsDelivr 地址（清理缓存或到期后可见）。
 - **看不到「更新」按钮时排查**：

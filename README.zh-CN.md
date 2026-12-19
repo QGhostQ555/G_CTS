@@ -214,7 +214,7 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - WebUI：设置页「附加功能」卡片提供屏幕状态感知开关（直接写 `screen_aware.conf`，立即生效）和监听状态；日志页可切换到「服务日志」查看 `[screen]` 记录；息屏自动省电期间首页会提示亮屏后将恢复的档位。
 - 开机服务退出/被停止时会一并结束该守护循环；`restart.sh` 的独立启动回退路径也会补启它。
 
-### Rust 守护进程（`rust/MW_CpuSpeedController`，可选实验）
+### Rust 守护进程（`rust/MW_CpuSpeedController`，v6.4.0 起默认且唯一）
 
 - 源码位于仓库 `daemon-rs/`（Rust 2021，仅依赖 `libc`，静态 musl 交叉编译，产物约 400 KB，进程名同为 `MW_CpuSpeedController`）。
 - 兼容当前 `config.ini` / `config.txt` 全部配置键：四档 `scaling_governor` / `Scaling Min/Max`、uclamp（top-app/foreground/background + latency_sensitive）、`ParamSched1..12`（按调速器子目录写入，回退 policy 根目录）、`ufsClkGate`、`NetWorkOpt`；全局 `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`CpuIdleScaling_Governor`、`AffintySetter`、`LaunchBoost`（含 `cpuctlUclampBoostMin/Max`）。
@@ -224,8 +224,8 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
   3. I/O scheduler 写入所有支持目标调度器的块设备队列（不再硬编码 `sda`）；
   4. AffintySetter 绑定到实际小核簇（首个 policy 的 `related_cpus`），SDM8G3 不再把系统线程绑到含大核的 0-2；
   5. CPUIdle governor 仅在 `available_governors` 支持时写入。
-- 切换方式：WebUI → 设置 → 配置 → 「Rust 守护进程（实验）」开关，写入 `$SD/daemon.impl`（`rust` / `prebuilt`）并自动重启守护进程；`service.sh`/`restart.sh` 按该文件选择二进制，Rust 二进制缺失时自动回退预编译版。默认仍为 `prebuilt`，便于先对比验证。
-- 手动切换：`echo rust > /sdcard/Android/MW_CpuSpeedController/daemon.impl` 后执行 `sh /data/adb/modules/MW_CpuTurboScheduler/vtools/restart.sh`；切回 `prebuilt` 同理。
+- **v6.4.0 起完全使用 Rust 守护进程**：已移除预编译二进制与 WebUI 实现切换开关，`service.sh`/`restart.sh`/`desc.sh` 固定使用 `rust/MW_CpuSpeedController`；包体同步精简。
+- 手动重启守护进程：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/restart.sh`。
 - **日志与排查（v6.2.1+）**：Rust 守护进程日志写入 `$SD/log.txt`（WebUI → 日志 → 调度日志）：
   - `INFO`：启动信息（版本/pid/路径）、识别到的簇、功能开关、每次模式切换逐簇输出「上限/调速器 成功|失败」；
   - `WARNING`：任何节点写入失败都会记录路径、值与 errno（不再只在 DEBUG 隐藏）；`DEBUG`（WebUI 日志级别设为 DEBUG）记录每个节点写入明细；

@@ -1,3 +1,11 @@
+v6.4.0-Ghost
+- 完全切换 Rust 守护进程：移除预编译 MW_CpuSpeedController 二进制（包体精简约 450 KB）与 WebUI「Rust 守护进程（实验）」开关；service.sh/restart.sh/desc.sh 固定使用 rust/MW_CpuSpeedController；desc.sh 显示「运行中（Rust）」；安装器 chmod 与摘要同步。
+- WebUI 日志页重排：搜索框独占一行；操作按钮改为带文字的 Material tonal 按钮（刷新/自动刷新/导出/复制/清空）横向滚动；日志源改为分段控件（调度日志/服务日志）；模块与级别过滤 chips 分行；新增统计行（显示/总数/自动刷新/最新在下）；每条日志新增级别标签（INFO/WARN/ERR/DBG）与等宽换行优化。
+- 日志查看逻辑：读取行数 400→800；自动刷新内容未变不重绘；滚动位置保持（仅当接近底部或手动刷新才滚到底部）；搜索框聚焦/输入时暂停自动刷新并保留光标；切换日志源时重置级别/模块过滤。
+- WebUI 文本排版：设置项描述/键值/提示自动换行（overflow-wrap），日志与提示行高优化，避免长文本溢出。
+- 安装文本排版：banner/设备信息/处理器信息/能力检测/接口状态/附加功能/完成提示统一对齐与分组，补充 Rust 守护进程与系统参数补全说明。
+- update.json / module.prop 更新至 v6.4.0-Ghost（versionCode 20261097）。
+
 v6.3.0-Ghost
 - Rust 守护进程 v0.2.0：可配置 CFS/EEVDF（[EasSchedulerValue] 新增 sched_latency_ns/sched_migration_cost_ns/sched_util_clamp_min/max/sched_base_slice，各档同名键覆盖；31 个 conf 已补默认值）；LaunchBoost 可配置（Trigger=top-app,touch,unlock、BoostMinFreq、UclampTopAppBoostMax、CooldownMs、Modes、Whitelist/Blacklist；触摸读 /dev/input/event*，解锁检测背光 0→>0）；写 $SD/daemon.status JSON；AffintySetter 白名单 $SD/affinity.conf；schema.tsv 统一配置校验（未知键/范围/OPP，WARN 并计入 status）；netlink proc connector 事件驱动（失败回退轮询）。
 - sys_tune.sh 按档位覆盖：sys_tune.conf 支持 <mode>.<key> 覆盖 WALT/VM/IO/网络/CPUIdle；新增 cpuidle_disable_states 控制禁用最深 state 数量。

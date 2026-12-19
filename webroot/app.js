@@ -215,7 +215,7 @@ echo "SC|$(getprop debug.tracing.screen_state 2>/dev/null)|$(cut -d'|' -f1 ${SD}
     const r = await sh(`cd ${SD} && echo '${b64(text)}' | base64 -d > config.ini.tmp && [ -s config.ini.tmp ] && cp -f config.ini config.ini.last 2>/dev/null; mv -f config.ini.tmp config.ini && echo size=$(wc -c < config.ini)`);
     return r.errno === 0 && /size=\d+/.test(r.stdout);
   },
-  async readLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`tail -n 400 ${SD}/${f} 2>/dev/null`)).stdout; },
+  async readLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`tail -n 800 ${SD}/${f} 2>/dev/null`)).stdout; },
   async clearLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`: > ${SD}/${f}`)).errno === 0; },
   async backup() { const r = await sh(`n=config.ini.bak.$(date +%Y%m%d-%H%M%S); cp -f ${SD}/config.ini ${SD}/$n && echo $n`); return r.errno === 0 ? r.stdout.trim() : null; },
   async backups() { return (await sh(`ls -t ${SD} 2>/dev/null | grep -E '^config\\.ini\\.(bak\\.[0-9-]+|last)$'`)).stdout.split('\n').filter(Boolean); },
@@ -905,7 +905,13 @@ function parseLog(t) {
   });
 }
 async function loadLog(scroll) {
-  S.logs = parseLog(await api.readLog(S.logSrc)); if (S.page === 'log') { renderLog(); if (scroll) $('#main').scrollTop = 1e9; }
+  const raw = await api.readLog(S.logSrc);
+  if (raw === S.logRaw && !scroll) return;
+  S.logRaw = raw;
+  const m = $('#main');
+  const atBottom = m && (m.scrollHeight - m.scrollTop - m.clientHeight < 96);
+  S.logs = parseLog(raw);
+  if (S.page === 'log') { renderLog(); if (scroll || (S.logAuto && atBottom)) m.scrollTop = m.scrollHeight; }
 }
 function renderLog() {
   const p = $('#page-log'); if (!S.ready || S.error) { p.innerHTML = ''; return; }
@@ -915,23 +921,30 @@ function renderLog() {
   const q = S.logQ.trim().toLowerCase();
   const MODF = { SCREEN: '[screen]', SNAPSHOT: 'snapshot', SYSTUNE: '[systune]', TELEMETRY: '[telemetry]' };
   const rows = S.logs.filter(x => (S.logLv === 'ALL' || x.lv === S.logLv) && (S.logMod === 'ALL' || (x.m + ' ' + x.lv).toLowerCase().includes((MODF[S.logMod] || '').toLowerCase())) && (!q || x.m.toLowerCase().includes(q)));
+  const lvlTag = lv => lv === 'WARNING' ? 'WARN' : lv === 'ERROR' ? 'ERR' : lv === 'DEBUG' ? 'DBG' : 'INFO';
   p.innerHTML = `
-  <div class="logbar"><label class="search">${ic('search')}<input id="q" type="search" placeholder="搜索日志" value="${esc(S.logQ)}" aria-label="搜索日志"></label>
-    <button class="icon-btn press" data-act="refreshlog" aria-label="刷新">${ic('refresh')}</button>
-    <button class="icon-btn press ${S.logAuto ? 'on' : ''}" data-act="logauto" aria-label="自动刷新" style="${S.logAuto ? 'color:var(--primary)' : ''}">${ic('auto')}</button>
-    <button class="icon-btn press" data-act="exportlog" aria-label="导出日志">${ic('save')}</button>
-    <button class="icon-btn press" data-act="copylog" aria-label="复制">${ic('copy')}</button>
-    <button class="icon-btn press" data-act="clearlog" aria-label="清空">${ic('trash')}</button></div>
-  <div class="chips" style="margin-bottom:8px">
-    <button class="chip press ${!svc ? 'sel' : ''}" data-logsrc="daemon">调度日志</button>
-    <button class="chip press ${svc ? 'sel' : ''}" data-logsrc="service">服务日志</button>${[['ALL', '全部模块'], ['SCREEN', '[screen]'], ['SNAPSHOT', 'snapshot'], ['SYSTUNE', '[systune]'], ['TELEMETRY', '[telemetry]']].map(([k, n]) => `<button class="chip press ${S.logMod === k ? 'sel' : ''}" data-logmod="${k}">${n}</button>`).join('')}
+  <div class="logtools">
+    <label class="search">${ic('search')}<input id="q" type="search" placeholder="搜索日志关键字（如 policy、errno、模式）" value="${esc(S.logQ)}" aria-label="搜索日志"></label>
+    <div class="logactions">
+      <button class="btn tonal press" data-act="refreshlog">${ic('refresh')}刷新</button>
+      <button class="btn tonal press ${S.logAuto ? 'on' : ''}" data-act="logauto">${ic('auto')}自动刷新 ${S.logAuto ? '开' : '关'}</button>
+      <button class="btn tonal press" data-act="exportlog">${ic('save')}导出</button>
+      <button class="btn tonal press" data-act="copylog">${ic('copy')}复制</button>
+      <button class="btn tonal press danger" data-act="clearlog">${ic('trash')}清空</button>
+    </div>
+    <div class="seg logseg" role="tablist">
+      <button class="press ${!svc ? 'on' : ''}" data-logsrc="daemon" role="tab">调度日志</button>
+      <button class="press ${svc ? 'on' : ''}" data-logsrc="service" role="tab">服务日志</button>
+    </div>
+    <div class="chips logchips" aria-label="模块过滤">${[['ALL', '全部模块'], ['SCREEN', '屏幕感知'], ['SNAPSHOT', '快照'], ['SYSTUNE', '系统补全'], ['TELEMETRY', '数据采样']].map(([k, n]) => `<button class="chip press ${S.logMod === k ? 'sel' : ''}" data-logmod="${k}">${n}</button>`).join('')}</div>
+    <div class="chips logchips" aria-label="级别过滤">${LV.map(([k, n]) => `<button class="chip press ${S.logLv === k ? 'sel' : ''}" data-lv="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
+    <div class="logmeta">显示 ${rows.length} / ${S.logs.length} 条${S.logAuto ? ' · 每 3 秒自动刷新' : ''} · 最新日志在下方</div>
   </div>
-  <div class="chips" style="margin-bottom:12px">${LV.map(([k, n]) => `<button class="chip press ${S.logLv === k ? 'sel' : ''}" data-lv="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
-  ${rows.length ? `<div class="logs mono">${rows.map(x => `<div class="ln ${x.lv}">${x.t ? `<time>${x.t.slice(0, 8)}</time>` : ''}<span>${esc(x.m)}</span></div>`).join('')}</div>`
-    : `<div class="empty">${ic('doc')}<div>${S.logs.length ? '没有符合条件的日志' : '暂无日志'}</div><div class="hint">${S.logs.length ? '' : (svc ? '服务日志记录开机服务、屏幕状态感知与快照还原事件' : '将日志级别调到 DEBUG 可记录更多细节')}</div></div>`}
-  ${svc ? `<p class="hint" style="margin-top:12px">服务日志记录开机服务、屏幕状态感知（[screen]）与快照还原事件；调度日志级别在下方设置。</p>`
+  ${rows.length ? `<div class="logs mono">${rows.map(x => `<div class="ln ${x.lv}"><span class="lvl">${lvlTag(x.lv)}</span>${x.t ? `<time>${x.t.slice(0, 8)}</time>` : '<time class="nt">--:--:--</time>'}<span class="msg">${esc(x.m)}</span></div>`).join('')}</div>`
+    : `<div class="empty">${ic('doc')}<div>${S.logs.length ? '没有符合条件的日志' : '暂无日志'}</div><div class="hint">${S.logs.length ? '试试切换模块/级别或清空搜索关键字' : (svc ? '服务日志记录开机服务、屏幕状态感知与快照还原事件' : '将日志级别调到 DEBUG 可记录更多细节')}</div></div>`}
+  ${svc ? `<p class="hint" style="margin-top:12px">服务日志记录开机服务、屏幕状态感知（[screen]）、系统补全（[systune]）与快照还原事件；调度日志级别在下方设置。</p>`
     : `<h2 class="sec">日志设置</h2>${card('lvl', '日志级别', S.ini.get('meta', 'loglevel'), fSelect('meta', 'loglevel', '记录级别', ['DEBUG', 'INFO', 'WARNING', 'ERROR'], '修改后需“保存并应用”'))}`}`;
-  const qi = $('#q'); if (qi && S.keepFocus) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
+  const qi = $('#q'); if (qi && (S.keepFocus || (document.activeElement && document.activeElement.id === 'q'))) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
 }
 
 /* ───────── 设置页 ───────── */
@@ -960,8 +973,6 @@ function renderSet() {
     if (ex.tmLast) tmBits.push('最近 ' + ex.tmLast.slice(0, 19).replace('T', ' '));
   }
   const tmSub = `每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关约 10 秒内生效`;
-  const diRust = ex ? ex.daemonImpl === 'rust' : false;
-  const diSub = `当前：${diRust ? 'Rust 守护进程' : '预编译守护进程'}${ex && !ex.rustAvail ? ' · 未找到 rust/MW_CpuSpeedController' : ' · Rust 版本可用'}；切换后自动重启守护进程（Rust 为实验实现，可随时切回）`;
   const stOn = ex ? ex.sysTuneEnabled : true;
   const stSub = `补全守护进程无法写入的节点：I/O 队列、VM 内存（按 RAM 分档）、WALT、网络、CPUIdle${ex && ex.sysTuneLast ? ' · 上次 ' + ex.sysTuneLast.replace('|', ' @ ') : ''}；修改后下次切档/开机生效`;
   const sceneSub = ex
@@ -977,7 +988,7 @@ function renderSet() {
     <div class="swatches">${HUES.map(([h, n]) => `<button class="sw-dot ${!prefs.seedMode && prefs.seed === h ? 'on' : ''}" style="--sh:${h}" data-seed="${h}" aria-label="${n}" ${prefs.seedMode ? 'disabled' : ''}>${ic('check')}</button>`).join('')}</div></section>
   <h2 class="sec">配置</h2>
   <section class="card" style="padding-top:4px;padding-bottom:4px">
-    <div class="item"><div class="grow"><div class="t">Rust 守护进程（实验）</div><div class="s">${esc(diSub)}</div></div><button class="switch" role="switch" aria-checked="${diRust}" data-act="toggleimpl" aria-label="Rust 守护进程" ${ex && !ex.rustAvail ? 'disabled' : ''}></button></div>
+    <div class="item"><div class="grow"><div class="t">守护进程</div><div class="s">Rust 版（MW_CpuSpeedController-rs）· 状态见「关于」</div></div></div>
     <button class="item press" data-act="backup">${ic('down')}<div class="grow"><div class="t">备份当前配置</div><div class="s">保存一份带时间戳的副本</div></div></button>
     <button class="item press" data-act="restore">${ic('history')}<div class="grow"><div class="t">从备份恢复</div><div class="s">选择备份或上次保存前的版本</div></div></button>
     <button class="item press" data-act="restoreDefault">${ic('undo')}<div class="grow"><div class="t">恢复出厂配置</div><div class="s">还原为模块为本机生成的默认档位</div></div></button>
@@ -1003,7 +1014,7 @@ function renderSet() {
     <div class="kv"><span>内核</span><span>${esc(S.info.prop.kern || '')}</span></div>
     <div class="kv"><span>作者</span><span>Ghost（基于 MoWei 二改）</span></div>
     <div class="kv"><span>守护进程状态</span><span>${esc(S.dstatus ? `${S.dstatus.impl === 'rust' ? 'Rust ' + (S.dstatus.version || '') : '预编译'} · 模式 ${S.dstatus.mode || '?'} · 警告 ${S.dstatus.warnings || 0}${S.dstatus.last_error ? ' · 最近错误：' + S.dstatus.last_error : ''}` : '读取中…')}</span></div>
-    <p class="hint" style="margin:8px 0 0">本模块不内置模式切换入口；模式由 Scene 等外部工具通过 /data/powercfg.sh 接管，本页面用于查看状态与调校参数。</p></section>`;
+    <p class="hint" style="margin:8px 0 0">本模块不内置模式切换入口；模式由 Scene 等外部工具通过 /data/powercfg.sh 接管。守护进程为 Rust 实现，本页面用于查看状态、日志与调校参数。</p></section>`;
 }
 /* ───────── 采样曲线（纯前端，读取 telemetry/status.csv） ───────── */
 function parseCsvLine(line) {
@@ -1274,17 +1285,6 @@ async function doAct(a, el) {
       const p = await api.diag();
       return toast(p ? '诊断包已导出：' + p : '导出失败（请检查存储空间/权限）');
     }
-    case 'toggleimpl': {
-      const cur = S.extras ? S.extras.daemonImpl : 'prebuilt';
-      const next = cur === 'rust' ? 'prebuilt' : 'rust';
-      if (next === 'rust' && !(S.extras && S.extras.rustAvail)) return toast('未找到 rust/MW_CpuSpeedController，请先更新模块包');
-      const ok = await api.setDaemonImpl(next);
-      if (!ok) return toast('写入 daemon.impl 失败');
-      const result = await api.restart();
-      S.running = result.running;
-      await refreshExtras(); rerenderAll();
-      return toast(`已切换为${next === 'rust' ? ' Rust ' : '预编译'}守护进程${result.running ? '' : '（重启失败，请查看服务日志）'}`);
-    }
     case 'togglesys': {
       const next = !(S.extras ? S.extras.sysTuneEnabled : true);
       const ok = await api.setSysTune(next);
@@ -1337,7 +1337,7 @@ document.addEventListener('click', e => {
   else if (d.logmod) { S.logMod = d.logmod; renderLog(); }
   else if (d.act) doAct(d.act, t);
   else if (d.lv) { S.logLv = d.lv; renderLog(); }
-  else if (d.logsrc) { if (S.logSrc !== d.logsrc) { S.logSrc = d.logsrc; S.logs = null; renderLog(); loadLog(true); } }
+  else if (d.logsrc) { if (S.logSrc !== d.logsrc) { S.logSrc = d.logsrc; S.logs = null; S.logRaw = null; S.logLv = 'ALL'; S.logMod = 'ALL'; renderLog(); loadLog(true); } }
   else if (d.theme) { prefs.theme = d.theme; savePrefs(); applyTheme(); renderSet(); }
   else if (d.seed) { prefs.seed = +d.seed; prefs.seedMode = false; savePrefs(); applyTheme(); renderSet(); }
   else if (d.pref) { prefs[d.pref] = !prefs[d.pref]; savePrefs(); applyTheme(); renderSet(); }
@@ -1382,5 +1382,5 @@ async function boot() {
 }
 boot();
 setInterval(pollLive, 5000);
-setInterval(() => { if (S.logAuto && S.page === 'log' && S.ready && !S.error) loadLog(false); }, 3000);
+setInterval(() => { if (S.logAuto && S.page === 'log' && S.ready && !S.error && !(document.activeElement && document.activeElement.id === 'q')) loadLog(false); }, 3000);
 })();

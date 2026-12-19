@@ -15,10 +15,7 @@ cpu="$(sed -n '/^\[meta\]/,/^\[/{s/^name[[:space:]]*=[[:space:]]*//p}' "$SD/conf
 [ -z "$cpu" ] && cpu="未识别"
 soc="$(getprop ro.soc.model)"
 dev="$(getprop ro.product.marketname)"; [ -z "$dev" ] && dev="$(getprop ro.product.model)"
-if pidof MW_CpuSpeedController >/dev/null 2>&1; then
-  impl="$(tr -d '\r\n ' < "$SD/daemon.impl" 2>/dev/null)"
-  if [ "$impl" = "rust" ] && [ -x "/data/adb/modules/MW_CpuTurboScheduler/rust/MW_CpuSpeedController" ]; then st=运行中（Rust）; else st=运行中; fi
-else st=未运行; fi
+if pidof MW_CpuSpeedController >/dev/null 2>&1; then st=运行中（Rust）; else st=未运行; fi
 
 desc="$cpu"
 [ -n "$soc" ] && desc="${desc}（${soc}）"

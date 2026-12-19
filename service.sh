@@ -251,8 +251,7 @@ cleanup_service() {
 trap cleanup_service 0
 trap 'exit 0' HUP INT TERM
 rm -f "$SD/daemon.restart"
-chmod 0755 "$MODDIR"/vtools/*.sh "$MODDIR/MW_CpuSpeedController"
-[ -f "$MODDIR/rust/MW_CpuSpeedController" ] && chmod 0755 "$MODDIR/rust/MW_CpuSpeedController" 2>/dev/null
+chmod 0755 "$MODDIR"/vtools/*.sh "$MODDIR"/rust/MW_CpuSpeedController 2>/dev/null
 if ! cp -f "$MODDIR/vtools/powercfg.sh" /data/powercfg.sh; then
   log_service "无法部署 /data/powercfg.sh；停止启动以避免使用过期模式接口"
   exit 1
@@ -305,25 +304,16 @@ while :; do
   fi
 
   rotate_log "$SD/log.txt" 1048576
-  # 守护进程实现选择：$SD/daemon.impl = rust 且 rust 二进制存在时用 Rust 版，否则预编译版
-  daemon_impl="$(tr -d '\r\n ' < "$SD/daemon.impl" 2>/dev/null)"
-  DAEMON_BIN="$MODDIR/MW_CpuSpeedController"
-  if [ "$daemon_impl" = "rust" ] && [ -x "$MODDIR/rust/MW_CpuSpeedController" ]; then
-    DAEMON_BIN="$MODDIR/rust/MW_CpuSpeedController"
-  fi
-  case "$DAEMON_BIN" in
-    */rust/*) "$DAEMON_BIN" >> "$SD/daemon.stderr.log" 2>&1 & ;;
-    *) "$DAEMON_BIN" & ;;
-  esac
+  # 完全使用 Rust 守护进程（v6.4.0 起移除预编译二进制）
+  DAEMON_BIN="$MODDIR/rust/MW_CpuSpeedController"
+  [ -x "$DAEMON_BIN" ] || chmod 0755 "$DAEMON_BIN" 2>/dev/null
+  "$DAEMON_BIN" >> "$SD/daemon.stderr.log" 2>&1 &
   DPID=$!
   printf '%s\n' "$DPID" > "$SD/daemon.pid"
   sleep 3
 
   if kill -0 "$DPID" 2>/dev/null; then
-    case "$DAEMON_BIN" in
-      */rust/*) log_service "调度守护进程运行中（PID $DPID，实现：Rust）" ;;
-      *) log_service "调度守护进程运行中（PID $DPID，实现：预编译）" ;;
-    esac
+    log_service "调度守护进程运行中（PID $DPID，实现：Rust）"
     sh "$MODDIR/vtools/desc.sh"
     if [ "$(cat "$SD/daemon.restart" 2>/dev/null)" = "restart" ]; then
       rm -f "$SD/daemon.restart"

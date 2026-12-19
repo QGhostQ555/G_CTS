@@ -5,11 +5,7 @@ SCRIPT_PATH=$(readlink -f "$0" 2>/dev/null)
 SCRIPT_DIR=${SCRIPT_PATH%/*}
 MODDIR=${SCRIPT_DIR%/vtools}
 SD=/sdcard/Android/MW_CpuSpeedController
-BIN="$MODDIR/MW_CpuSpeedController"
-impl="$(tr -d '\r\n ' < "$SD/daemon.impl" 2>/dev/null)"
-if [ "$impl" = "rust" ] && [ -x "$MODDIR/rust/MW_CpuSpeedController" ]; then
-  BIN="$MODDIR/rust/MW_CpuSpeedController"
-fi
+BIN="$MODDIR/rust/MW_CpuSpeedController"
 
 fail() { echo "stopped: $*" >&2; exit 1; }
 is_running_pid() {

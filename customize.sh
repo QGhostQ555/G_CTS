@@ -167,7 +167,8 @@ fi
 banner() {
   hr
   say "G_CTS $(grep_ver) · Ghost"
-  say "四档调度 · 按 SoC 拓扑校准 · 附加守护脚本"
+  say "四档调度 / 按 SoC 拓扑与真机 OPP 校准 / 系统参数补全"
+  say "模式切换：Scene 接管 · 守护进程：Rust 版"
   hr
 }
 grep_ver() { sed -n 's/^version=//p' "$MODPATH/module.prop" | head -n1; }
@@ -176,8 +177,9 @@ grep_ver() { sed -n 's/^version=//p' "$MODPATH/module.prop" | head -n1; }
 
 device_info() {
   dev=$(prop ro.product.marketname); [ -z "$dev" ] && dev=$(prop ro.product.model)
-  say "设备  $dev"
-  say "芯片  $(soc_model) · Android $(prop ro.build.version.release) · 内核 $(uname -r 2>/dev/null)"
+  say "  设备型号   $dev"
+  say "  芯片平台   $(soc_model)"
+  say "  系统版本   Android $(prop ro.build.version.release) · 内核 $(uname -r 2>/dev/null)"
 }
 
 
@@ -201,8 +203,9 @@ cpu_name="$(ini_get "$SRC" meta name)"
 
 sec "处理器识别"
 say "  配置名称   $cpu_name"
-say "  配置代号   $cfgname（安装时按本机 policy / OPP / 调速器校准）"
-say "  说明       频率单位为 GHz；档位值是允许上限，不代表 CPU 会持续运行在该频率"
+say "  配置代号   $cfgname"
+say "  校准方式   按本机 CPUFreq policy / OPP / 调速器自动校准"
+say "  频率说明   档位值为允许上限（GHz），不代表 CPU 会持续运行在该频率"
 
 sec "部署配置"
 mkdir -p "$SD"
@@ -330,9 +333,9 @@ else
   fi
   idle_summary="CPUIdle：可用项 $idle_available · 当前 $idle_current · 目标 $idle_pick"
 fi
-say "  · $io_summary"
-say "  · $io_tune_summary"
-say "  · $idle_summary"
+say "  · 存储 I/O   $io_summary"
+say "  · 队列优化   $io_tune_summary"
+say "  · CPUIdle    $idle_summary"
 
 # 校验 CoreFramework：本机不存在的 policy 从配置中移除，避免「大核无频率」幽灵簇
 # （部分 8Gen2 / OEM 内核不单独暴露 policy5，A710 可能并入其他 policy）
@@ -446,25 +449,26 @@ killall -9 MW_CpuSpeedController 2>/dev/null
 cur="$(cat "$SD/config.txt" 2>/dev/null)"
 case "$cur" in powersave|balance|performance|fast) ;; *) echo balance > "$SD/config.txt"; cur=balance ;; esac
 sh "$MODPATH/vtools/init_vtools.sh" "$MODPATH/module.prop"
-say "  当前模式   $(mode_cn "$cur")（由 Scene 接管切换，WebUI 仅显示与调校）"
-say "  接口部署   已写入 /data/powercfg.sh 与 /data/powercfg.json"
-say "  守护进程   预编译版（默认）/ Rust 版可选（WebUI 设置切换）"
-say "  温控策略   厂商温控保持启用；不锁 CPU 最低频率、不改 GPU"
+say "  当前模式   $(mode_cn "$cur")（Scene 接管切换，WebUI 只读显示与调校）"
+say "  Scene 接口 已部署 /data/powercfg.sh 与 /data/powercfg.json"
+say "  守护进程   Rust 版（MW_CpuSpeedController-rs，已内置配置校验/状态 JSON）"
+say "  温控策略   保留厂商温控；不锁 CPU 最低频率、不改 GPU"
 
 sec "附加功能默认状态"
-say "  · 屏幕状态感知       开启  （息屏自动省电、亮屏恢复原档位；通话中保持档位、防抖 2 秒）"
-say "  · 数据采样           开启  （每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv）"
-say "  · 以上可在 WebUI → 设置 → 附加功能 中开关，修改立即生效"
+say "  · 屏幕状态感知   开启   息屏延迟 3 秒切省电 / 亮屏恢复 / 通话保持 / 充电·音频·导航跳过"
+say "  · 数据采样       开启   每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv"
+say "  · 系统参数补全   开启   I/O 队列 / VM（按 RAM）/ WALT / 网络 / CPUIdle（按档位）"
+say "  · 以上均可在 WebUI → 设置 → 附加功能 中开关，修改后切档或重启生效"
 sh "$MODPATH/vtools/desc.sh" "$MODPATH/module.prop" 2>/dev/null
 
 rm -rf "$MODPATH/conf"
-chmod 0755 "$MODPATH"/*.sh "$MODPATH"/vtools/*.sh "$MODPATH/MW_CpuSpeedController" ||
+chmod 0755 "$MODPATH"/*.sh "$MODPATH"/vtools/*.sh "$MODPATH"/rust/MW_CpuSpeedController ||
   abort "! 无法设置模块脚本与守护进程的执行权限"
 
 say " "; hr
 say "安装完成 · G_CTS $(grep_ver)"
-say "  · 请重启设备后应用本次配置"
-say "  · 首次开机将采集接管前 sysfs 快照（$SD/snapshot），异常退出/卸载时自动还原"
-say "  · WebUI 可查看频率、温度、模式与附加功能状态；日志在 $SD/service.log"
-say "  · 配置不保证延长续航，实际效果取决于模式、负载、屏幕、温度与网络"
+say "  1. 请重启设备后应用本次配置"
+say "  2. 首次开机会采集接管前 sysfs 快照（$SD/snapshot），异常退出/卸载自动还原"
+say "  3. WebUI 可查看频率/温度/模式/采样曲线与日志；调度日志在 $SD/log.txt"
+say "  4. 配置不保证延长续航，实际效果取决于模式、负载、屏幕、温度与网络"
 hr

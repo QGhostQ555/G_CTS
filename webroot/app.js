@@ -1153,7 +1153,9 @@ async function showConfigCheck() {
     issues.push('未找到 config.default.ini，无法对比默认模板');
   }
   [['function', 'DisableQcomGpu'], ['Other', 'AdjQcomBus_dcvs'], ['function', 'GpuBoost']].forEach(([sec, key]) => {
-    if (cur.has(sec, key)) issues.push(`旧版 GPU 键（应移除）：[${sec}] ${key}`);
+    if (!cur.has(sec, key)) return;
+    const v = String(cur.get(sec, key)).trim().toLowerCase();
+    if (v === 'true' || v === '1' || v === 'on' || v === 'yes') issues.push(`旧版 GPU 开关未关闭（建议设为 false）：[${sec}] ${key} = ${cur.get(sec, key)}`);
   });
   if (Array.isArray(MODES)) {
     MODES.forEach(m => {

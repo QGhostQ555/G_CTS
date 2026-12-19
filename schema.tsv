@@ -1,0 +1,199 @@
+# section	key	type	min	max	default
+meta	name	str			
+meta	author	str			
+meta	configVersion	num	1	999	17
+meta	loglevel	str			INFO
+CoreAllocation	cpuctlUclampBoostMax	num	0	100	
+CoreAllocation	cpuctlUclampBoostMin	num	0	100	
+CoreAllocation	cpusetCore	str			
+CoreAllocation	sparePlan	bool	0	1	
+CoreFramework	BigCorePath	str			
+CoreFramework	MediumCorePath	str			
+CoreFramework	SmallCorePath	str			
+CoreFramework	SuperBigCorePath	str			
+CpuIdle	current_governor	str			
+Cpuset	background	str			
+Cpuset	foreground	str			
+Cpuset	restricted	str			
+Cpuset	system_background	str			
+Cpuset	top_app	str			
+EasSchedulerValue	sched_base_slice	num	0	100000000	
+EasSchedulerValue	sched_latency_ns	num	0	100000000	
+EasSchedulerValue	sched_migration_cost_ns	num	0	100000000	
+EasSchedulerValue	sched_min_granularity_ns	num	0	100000000	
+EasSchedulerValue	sched_nr_migrate	num	1	256	
+EasSchedulerValue	sched_schedstats	bool	0	1	
+EasSchedulerValue	sched_util_clamp_max	num	0	1024	
+EasSchedulerValue	sched_util_clamp_min	num	0	1024	
+EasSchedulerValue	sched_wakeup_granularity_ns	num	0	100000000	
+IO_Settings	IO_optimization	str			
+IO_Settings	Scheduler	str			
+LaunchBoost	Blacklist	str			
+LaunchBoost	BoostMinFreq	num	0	5000000	
+LaunchBoost	BoostRateMs	num	100	10000	
+LaunchBoost	CooldownMs	num	0	10000	
+LaunchBoost	FreqMulti	float	1	3	
+LaunchBoost	Modes	str			
+LaunchBoost	Trigger	str			
+LaunchBoost	UclampTopAppBoostMax	num	0	100	
+LaunchBoost	UclampTopAppBoostMin	num	0	100	
+LaunchBoost	Whitelist	str			
+ParamSchedPath	ParamSchedPath1	str			
+ParamSchedPath	ParamSchedPath10	str			
+ParamSchedPath	ParamSchedPath11	str			
+ParamSchedPath	ParamSchedPath12	str			
+ParamSchedPath	ParamSchedPath2	str			
+ParamSchedPath	ParamSchedPath3	str			
+ParamSchedPath	ParamSchedPath4	str			
+ParamSchedPath	ParamSchedPath5	str			
+ParamSchedPath	ParamSchedPath6	str			
+ParamSchedPath	ParamSchedPath7	str			
+ParamSchedPath	ParamSchedPath8	str			
+ParamSchedPath	ParamSchedPath9	str			
+balance	BigCoreMaxFreq	num	0	5000000	
+balance	BigCoreMinFreq	num	0	5000000	
+balance	MediumCoreMaxFreq	num	0	5000000	
+balance	MediumCoreMinFreq	num	0	5000000	
+balance	NetWorkOpt	bool	0	1	
+balance	ParamSched1	num	0	1000000	
+balance	ParamSched10	num	0	1000000	
+balance	ParamSched11	num	0	1000000	
+balance	ParamSched12	num	0	1000000	
+balance	ParamSched2	num	0	1000000	
+balance	ParamSched3	num	0	1000000	
+balance	ParamSched4	num	0	1000000	
+balance	ParamSched5	num	0	1000000	
+balance	ParamSched6	num	0	1000000	
+balance	ParamSched7	num	0	1000000	
+balance	ParamSched8	num	0	1000000	
+balance	ParamSched9	num	0	1000000	
+balance	SmallCoreMaxFreq	num	0	5000000	
+balance	SmallCoreMinFreq	num	0	5000000	
+balance	SuperBigCoreMaxFreq	num	0	5000000	
+balance	SuperBigCoreMinFreq	num	0	5000000	
+balance	UclampBackGroundMax	num	0	100	
+balance	UclampBackGroundMin	num	0	100	
+balance	UclampForeGroundMax	num	0	100	
+balance	UclampForeGroundMin	num	0	100	
+balance	UclampTopAppMax	num	0	100	
+balance	UclampTopAppMin	num	0	100	
+balance	UclampTopApplatency_sensitive	bool	0	1	
+balance	scaling_governor	str			
+balance	sched_base_slice	num	0	100000000	
+balance	sched_latency_ns	num	0	100000000	
+balance	sched_migration_cost_ns	num	0	100000000	
+balance	sched_util_clamp_max	num	0	1024	
+balance	sched_util_clamp_min	num	0	1024	
+balance	ufsClkGate	bool	0	1	
+fast	BigCoreMaxFreq	num	0	5000000	
+fast	BigCoreMinFreq	num	0	5000000	
+fast	MediumCoreMaxFreq	num	0	5000000	
+fast	MediumCoreMinFreq	num	0	5000000	
+fast	NetWorkOpt	bool	0	1	
+fast	ParamSched1	num	0	1000000	
+fast	ParamSched10	num	0	1000000	
+fast	ParamSched11	num	0	1000000	
+fast	ParamSched12	num	0	1000000	
+fast	ParamSched2	num	0	1000000	
+fast	ParamSched3	num	0	1000000	
+fast	ParamSched4	num	0	1000000	
+fast	ParamSched5	num	0	1000000	
+fast	ParamSched6	num	0	1000000	
+fast	ParamSched7	num	0	1000000	
+fast	ParamSched8	num	0	1000000	
+fast	ParamSched9	num	0	1000000	
+fast	SmallCoreMaxFreq	num	0	5000000	
+fast	SmallCoreMinFreq	num	0	5000000	
+fast	SuperBigCoreMaxFreq	num	0	5000000	
+fast	SuperBigCoreMinFreq	num	0	5000000	
+fast	UclampBackGroundMax	num	0	100	
+fast	UclampBackGroundMin	num	0	100	
+fast	UclampForeGroundMax	num	0	100	
+fast	UclampForeGroundMin	num	0	100	
+fast	UclampTopAppMax	num	0	100	
+fast	UclampTopAppMin	num	0	100	
+fast	UclampTopApplatency_sensitive	bool	0	1	
+fast	scaling_governor	str			
+fast	sched_base_slice	num	0	100000000	
+fast	sched_latency_ns	num	0	100000000	
+fast	sched_migration_cost_ns	num	0	100000000	
+fast	sched_util_clamp_max	num	0	1024	
+fast	sched_util_clamp_min	num	0	1024	
+fast	ufsClkGate	bool	0	1	
+function	AdjIOScheduler	bool	0	1	
+function	AffintySetter	bool	0	1	
+function	CpuIdleScaling_Governor	bool	0	1	
+function	EasScheduler	bool	0	1	
+function	LaunchBoost	bool	0	1	
+function	LoadBalancing	bool	0	1	
+function	cpuset	bool	0	1	
+performance	BigCoreMaxFreq	num	0	5000000	
+performance	BigCoreMinFreq	num	0	5000000	
+performance	MediumCoreMaxFreq	num	0	5000000	
+performance	MediumCoreMinFreq	num	0	5000000	
+performance	NetWorkOpt	bool	0	1	
+performance	ParamSched1	num	0	1000000	
+performance	ParamSched10	num	0	1000000	
+performance	ParamSched11	num	0	1000000	
+performance	ParamSched12	num	0	1000000	
+performance	ParamSched2	num	0	1000000	
+performance	ParamSched3	num	0	1000000	
+performance	ParamSched4	num	0	1000000	
+performance	ParamSched5	num	0	1000000	
+performance	ParamSched6	num	0	1000000	
+performance	ParamSched7	num	0	1000000	
+performance	ParamSched8	num	0	1000000	
+performance	ParamSched9	num	0	1000000	
+performance	SmallCoreMaxFreq	num	0	5000000	
+performance	SmallCoreMinFreq	num	0	5000000	
+performance	SuperBigCoreMaxFreq	num	0	5000000	
+performance	SuperBigCoreMinFreq	num	0	5000000	
+performance	UclampBackGroundMax	num	0	100	
+performance	UclampBackGroundMin	num	0	100	
+performance	UclampForeGroundMax	num	0	100	
+performance	UclampForeGroundMin	num	0	100	
+performance	UclampTopAppMax	num	0	100	
+performance	UclampTopAppMin	num	0	100	
+performance	UclampTopApplatency_sensitive	bool	0	1	
+performance	scaling_governor	str			
+performance	sched_base_slice	num	0	100000000	
+performance	sched_latency_ns	num	0	100000000	
+performance	sched_migration_cost_ns	num	0	100000000	
+performance	sched_util_clamp_max	num	0	1024	
+performance	sched_util_clamp_min	num	0	1024	
+performance	ufsClkGate	bool	0	1	
+powersave	BigCoreMaxFreq	num	0	5000000	
+powersave	BigCoreMinFreq	num	0	5000000	
+powersave	MediumCoreMaxFreq	num	0	5000000	
+powersave	MediumCoreMinFreq	num	0	5000000	
+powersave	NetWorkOpt	bool	0	1	
+powersave	ParamSched1	num	0	1000000	
+powersave	ParamSched10	num	0	1000000	
+powersave	ParamSched11	num	0	1000000	
+powersave	ParamSched12	num	0	1000000	
+powersave	ParamSched2	num	0	1000000	
+powersave	ParamSched3	num	0	1000000	
+powersave	ParamSched4	num	0	1000000	
+powersave	ParamSched5	num	0	1000000	
+powersave	ParamSched6	num	0	1000000	
+powersave	ParamSched7	num	0	1000000	
+powersave	ParamSched8	num	0	1000000	
+powersave	ParamSched9	num	0	1000000	
+powersave	SmallCoreMaxFreq	num	0	5000000	
+powersave	SmallCoreMinFreq	num	0	5000000	
+powersave	SuperBigCoreMaxFreq	num	0	5000000	
+powersave	SuperBigCoreMinFreq	num	0	5000000	
+powersave	UclampBackGroundMax	num	0	100	
+powersave	UclampBackGroundMin	num	0	100	
+powersave	UclampForeGroundMax	num	0	100	
+powersave	UclampForeGroundMin	num	0	100	
+powersave	UclampTopAppMax	num	0	100	
+powersave	UclampTopAppMin	num	0	100	
+powersave	UclampTopApplatency_sensitive	bool	0	1	
+powersave	scaling_governor	str			
+powersave	sched_base_slice	num	0	100000000	
+powersave	sched_latency_ns	num	0	100000000	
+powersave	sched_migration_cost_ns	num	0	100000000	
+powersave	sched_util_clamp_max	num	0	1024	
+powersave	sched_util_clamp_min	num	0	1024	
+powersave	ufsClkGate	bool	0	1	

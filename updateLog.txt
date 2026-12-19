@@ -1,3 +1,12 @@
+v6.3.0-Ghost
+- Rust 守护进程 v0.2.0：可配置 CFS/EEVDF（[EasSchedulerValue] 新增 sched_latency_ns/sched_migration_cost_ns/sched_util_clamp_min/max/sched_base_slice，各档同名键覆盖；31 个 conf 已补默认值）；LaunchBoost 可配置（Trigger=top-app,touch,unlock、BoostMinFreq、UclampTopAppBoostMax、CooldownMs、Modes、Whitelist/Blacklist；触摸读 /dev/input/event*，解锁检测背光 0→>0）；写 $SD/daemon.status JSON；AffintySetter 白名单 $SD/affinity.conf；schema.tsv 统一配置校验（未知键/范围/OPP，WARN 并计入 status）；netlink proc connector 事件驱动（失败回退轮询）。
+- sys_tune.sh 按档位覆盖：sys_tune.conf 支持 <mode>.<key> 覆盖 WALT/VM/IO/网络/CPUIdle；新增 cpuidle_disable_states 控制禁用最深 state 数量。
+- 升级保留用户调校：customize.sh 升级时按新模板合并旧 config.ini（保留已有键值、补齐新键、丢弃已移除键），不再整份覆盖（仍备份 config.ini.bak.*）。
+- WebUI：调校页新增参数搜索、重置本档为默认、频率上限显示配置值+实际值；采样曲线支持 1h/6h/24h/全部、全部指标叠加、均值/最低/最高统计、导出 CSV/SVG；日志页自动刷新（3s）、模块过滤、导出日志；设置页新增导出当前配置、删除旧备份、守护进程状态（Rust 版本/模式/警告/最近错误）；首页显示 Scene 状态与各簇占上限百分比；配置校验改用 schema.tsv。
+- 工程：daemon-rs 增加 4 个单元测试（cargo test 通过）；新增 .github/workflows/build.yml（Rust 交叉编译+测试+打包）。
+- 未做：自动生成 SoC 配置模板（现有安装器校准已覆盖 OPP/governor/IO/CPUIdle）；精简包体（待 Rust 版真机长期验证后再移除预编译二进制）；CoreAllocation 的 sparePlan/cpusetCore 完整语义（仍待真机探测，已记录日志）。
+- update.json / module.prop 更新至 v6.3.0-Ghost（versionCode 20261096）。
+
 v6.2.1-Ghost
 - 修复 Rust 守护进程写入 sysfs 失败导致频率不生效：write_node 改用 libc open(O_WRONLY|O_CLOEXEC) 原始写入（不带 O_CREAT/O_TRUNC），失败为 EACCES/EPERM/EROFS 时自动 chmod 0644 重试并恢复原权限（兼容 0444 节点）；写入失败统一记为 WARNING 并带路径/值/errno。
 - Rust 守护进程日志增强：启动信息（版本/pid/sd/sysroot）、识别到的簇、功能开关、每次模式切换逐簇输出「上限/调速器 成功|失败」；DEBUG 记录每个节点写入明细；service.sh 将 Rust 进程 stdout/stderr 重定向到 $SD/daemon.stderr.log，便于捕获启动失败/panic。

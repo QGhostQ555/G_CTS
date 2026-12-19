@@ -233,6 +233,13 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
   - 写入改为 `O_WRONLY` 原始 open（不带 O_CREAT/O_TRUNC），失败若为 EACCES/EPERM/EROFS 会临时 `chmod 0644` 重试并恢复原权限，兼容部分 0444 sysfs 节点。
   - 诊断命令：`/data/adb/modules/MW_CpuTurboScheduler/rust/MW_CpuSpeedController --check`（root 执行），输出 config.txt 模式、config.ini 字节数、各簇 policy 目录/配置上限/实际上限/配置与当前 governor、关键节点是否存在，不写任何节点。
 - 未覆盖：预编译二进制里未文档化的厂商硬编码优化（kgsl/game_opt/migt 等节点）不在 Rust 版内；`CoreAllocation` 的 `sparePlan`/`cpusetCore` 语义未文档化，暂不生效。
+- **v0.2.0 新增（v6.3.0 模块）**：
+  - 可配置 CFS/EEVDF：`[EasSchedulerValue]` 新增 `sched_latency_ns`/`sched_migration_cost_ns`/`sched_util_clamp_min/max`/`sched_base_slice`，各档 section 同名键可覆盖（默认已写入 31 个 conf：省电 8ms/768/3ms，极速 4ms/1024/2ms）；`sched_base_slice` 依次尝试 `/proc/sys/kernel/sched_base_slice` 与 `/sys/kernel/debug/sched/base_slice_ns`。
+  - LaunchBoost 可配置：`Trigger`（`top-app,touch,unlock`）、`BoostMinFreq`、`UclampTopAppBoostMax`、`CooldownMs`、`Modes`（按档位启用）、`Whitelist`/`Blacklist`（按 top-app 进程 cmdline 匹配）；触摸通过 `/dev/input/event*` 读取，解锁通过背光亮度 0→>0 检测。
+  - 状态 JSON：`$SD/daemon.status`（impl/version/pid/mode/boost_active/last_apply/last_error/warnings/clusters 的 config_max+actual_max+governor），`--check` 也会打印。
+  - AffintySetter 白名单：`$SD/affinity.conf`（默认 kswapd/kcompactd/logd/magiskd/zygiskd/init/sensors/android.hardware.sensors，支持逗号与 `*` 前缀）。
+  - 配置校验：`schema.tsv` 为唯一 schema（Rust 内嵌 + WebUI 读取），未知键/布尔非法/数值越界/频率不在本机 OPP 均 WARN 并计入 `daemon.status`。
+  - 事件驱动：netlink proc connector 订阅进程事件，配合 top-app 变化触发；失败自动回退 100ms 轮询。
 
 ### 系统参数补全（`vtools/sys_tune.sh`）
 
@@ -244,6 +251,7 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - **CPUIdle**：`performance`/`fast` 档禁用每 CPU 最深 idle state（`cpuidle/state*/disable=1`），`powersave`/`balance` 恢复启用。
 - 应用时机：`service.sh` 在开机快照采集**之后**调用一次；`powercfg.sh` 切档时（仅当本次开机快照已存在）后台再应用；`restart.sh` 回退路径也会补一次。所有节点已纳入 `snapshot.sh`，卸载/异常退出可还原。
 - 手动命令：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/sys_tune.sh status` / `apply [mode]`。
+- **按档位覆盖（v6.3.0）**：`$SD/sys_tune.conf` 任意键前加 `<mode>.`（如 `powersave.read_ahead_kb=64`、`fast.sched_ravg_window=10000000`、`performance.cpuidle_disable_states=1`）即可按档位覆盖 WALT/VM/IO/网络/CPUIdle 参数；`cpuidle_disable_states` 控制禁用最深 idle state 的数量（默认 performance/fast=1）。
 
 ### 数据采样（`vtools/telemetry.sh`）
 

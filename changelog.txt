@@ -1,4 +1,6 @@
-**v6.2.1-Ghost**
-- 修复 Rust 守护进程频率不生效：sysfs 写入改为 O_WRONLY 原始 open，权限失败自动 chmod 0644 重试并恢复；失败写入以 WARNING 记录路径/值/errno
-- 守护进程日志增强：启动信息、识别到的簇、功能开关、每次切档逐簇输出上限/调速器成功或失败；DEBUG 记录每个节点；stderr 落盘 $SD/daemon.stderr.log
-- 新增诊断命令 rust/MW_CpuSpeedController --check（root 执行），查看当前模式、各簇配置/实际上限与节点存在性
+**v6.3.0-Ghost**
+- Rust 守护进程 v0.2.0：CFS/EEVDF 参数可配置且支持按档位覆盖；LaunchBoost 可配置触发源（top-app/触摸/解锁）、BoostMinFreq、UclampTopAppBoostMax、冷却、按档位、应用白/黑名单；daemon.status JSON；AffintySetter 白名单 affinity.conf；schema.tsv 配置校验；netlink proc connector 事件驱动
+- sys_tune.sh 支持 <mode>.<key> 按档位覆盖 WALT/VM/IO/网络/CPUIdle 与 cpuidle_disable_states
+- 升级保留用户调校（customize.sh 配置合并）
+- WebUI：调校搜索/重置本档/实际上限；采样曲线时间范围/叠加/统计/导出 CSV·SVG；日志自动刷新/模块过滤/导出；设置页导出配置/删旧备份/守护进程状态；首页 Scene 状态与占上限百分比
+- 工程：Rust 单元测试 + GitHub Actions 构建工作流

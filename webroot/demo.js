@@ -51,6 +51,11 @@ window.__demoApi = {
   async diag() { return '/sdcard/Android/MW_CpuSpeedController/diag-demo.tar.gz'; },
   async setSysTune() { return true; },
   async setDaemonImpl() { return true; },
+  async schema() { return ''; },
+  async daemonStatus() { return JSON.stringify({ impl: 'rust', version: '0.2.0', mode, last_apply: Math.floor(t0/1000), warnings: 0, last_error: '', clusters: [] }); },
+  async exportConfig() { return 'config-export-demo.ini'; },
+  async exportLog() { return 'log-export-demo.log'; },
+  async deleteBackup() { return true; },
   async setScreenAware(on) { screenOn = !!on; return true; },
   async setTelemetry(on) { tmOn = !!on; return true; }
 };

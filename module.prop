@@ -1,7 +1,7 @@
 id=MW_CpuTurboScheduler
 name=G_CTS
-version=v6.2.1-Ghost
-versionCode=20261095
+version=v6.3.0-Ghost
+versionCode=20261096
 author=Ghost（基于 MoWei 二改）
 description=四档 CPU 调度（省电/均衡/性能/极速）：按 SoC 拓扑与真机 OPP 校准，支持息屏自动省电（通话中保持档位/延迟/跳过条件）、接管前快照还原、数据采样与系统参数补全；可选 Rust 守护进程（WebUI 切换）；保留厂商温控，模式切换由 Scene 接管。
 updateJson=https://github.com/QGhostQ555/G_CTS/releases/latest/download/update.json

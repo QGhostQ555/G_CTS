@@ -44,6 +44,21 @@ vm=true
 walt=true
 net=true
 cpuidle=true
+# 以下为全局默认值；可在任意键前加 "<mode>." 按档位覆盖，例如：
+# powersave.read_ahead_kb=64
+# fast.sched_ravg_window=10000000
+# performance.cpuidle_disable_states=1
+read_ahead_kb=128
+nr_requests=128
+rq_affinity=2
+nomerges=2
+iostats=0
+sched_ravg_window=20000000
+sched_init_task_load=10
+sched_upmigrate=95
+sched_downmigrate=85
+tcp_fastopen=3
+cpuidle_disable_states=1
 CONF
 }
 
@@ -77,14 +92,33 @@ write_node() {
   return 0
 }
 
+conf_get() {
+  key="$1"; def="$2"
+  v="$(sed -n "s/^[[:space:]]*${key}[[:space:]]*=[[:space:]]*//p" "$CONF_FILE" 2>/dev/null | tr -d ' "\r' | tail -n1)"
+  [ -n "$v" ] && printf '%s' "$v" || printf '%s' "$def"
+}
+
+# 档位覆盖优先：<mode>.<key> → <key> → 默认值
+mode_get() {
+  key="$1"; def="$2"
+  v="$(sed -n "s/^[[:space:]]*${CUR_MODE}\.${key}[[:space:]]*=[[:space:]]*//p" "$CONF_FILE" 2>/dev/null | tr -d ' "\r' | tail -n1)"
+  [ -n "$v" ] && { printf '%s' "$v"; return; }
+  conf_get "$key" "$def"
+}
+
 apply_io() {
+  ra="$(mode_get read_ahead_kb 128)"
+  nr="$(mode_get nr_requests 128)"
+  rq="$(mode_get rq_affinity 2)"
+  nm="$(mode_get nomerges 2)"
+  ist="$(mode_get iostats 0)"
   for q in "$S"/sys/block/*/queue; do
     [ -d "$q" ] || continue
-    write_node "$q/read_ahead_kb" 128
-    write_node "$q/nr_requests" 128
-    write_node "$q/rq_affinity" 2
-    write_node "$q/nomerges" 2
-    write_node "$q/iostats" 0
+    write_node "$q/read_ahead_kb" "$ra"
+    write_node "$q/nr_requests" "$nr"
+    write_node "$q/rq_affinity" "$rq"
+    write_node "$q/nomerges" "$nm"
+    write_node "$q/iostats" "$ist"
   done
 }
 
@@ -98,19 +132,19 @@ apply_vm() {
   else
     SWAPPINESS=60; DIRTY_RATIO=20; DIRTY_BG=5; EXTRA_FREE=16384; WATERMARK=150
   fi
-  write_node "$S/proc/sys/vm/swappiness" "$SWAPPINESS"
-  write_node "$S/proc/sys/vm/dirty_ratio" "$DIRTY_RATIO"
-  write_node "$S/proc/sys/vm/dirty_background_ratio" "$DIRTY_BG"
-  write_node "$S/proc/sys/vm/extra_free_kbytes" "$EXTRA_FREE"
-  write_node "$S/proc/sys/vm/watermark_scale_factor" "$WATERMARK"
+  write_node "$S/proc/sys/vm/swappiness" "$(mode_get swappiness "$SWAPPINESS")"
+  write_node "$S/proc/sys/vm/dirty_ratio" "$(mode_get dirty_ratio "$DIRTY_RATIO")"
+  write_node "$S/proc/sys/vm/dirty_background_ratio" "$(mode_get dirty_background_ratio "$DIRTY_BG")"
+  write_node "$S/proc/sys/vm/extra_free_kbytes" "$(mode_get extra_free_kbytes "$EXTRA_FREE")"
+  write_node "$S/proc/sys/vm/watermark_scale_factor" "$(mode_get watermark_scale_factor "$WATERMARK")"
 }
 
 apply_walt() {
   [ -d "$S/proc/sys/walt" ] || return 0
-  write_node "$S/proc/sys/walt/sched_ravg_window" 20000000
-  write_node "$S/proc/sys/walt/sched_init_task_load" 10
-  write_node "$S/proc/sys/walt/sched_upmigrate" 95
-  write_node "$S/proc/sys/walt/sched_downmigrate" 85
+  write_node "$S/proc/sys/walt/sched_ravg_window" "$(mode_get sched_ravg_window 20000000)"
+  write_node "$S/proc/sys/walt/sched_init_task_load" "$(mode_get sched_init_task_load 10)"
+  write_node "$S/proc/sys/walt/sched_upmigrate" "$(mode_get sched_upmigrate 95)"
+  write_node "$S/proc/sys/walt/sched_downmigrate" "$(mode_get sched_downmigrate 85)"
 }
 
 apply_net() {
@@ -118,7 +152,7 @@ apply_net() {
   case " $avail " in
     *" bbr "*) write_node "$S/proc/sys/net/ipv4/tcp_congestion_control" bbr ;;
   esac
-  write_node "$S/proc/sys/net/ipv4/tcp_fastopen" 3
+  write_node "$S/proc/sys/net/ipv4/tcp_fastopen" "$(mode_get tcp_fastopen 3)"
   write_node "$S/proc/sys/net/ipv4/tcp_rmem" "4096 131072 8388608"
   write_node "$S/proc/sys/net/ipv4/tcp_wmem" "4096 65536 4194304"
 }
@@ -133,18 +167,22 @@ apply_cpuidle() {
     [ "$n" -gt "$max_state" ] && max_state="$n"
   done
   [ "$max_state" -ge 0 ] || return 0
-  disable=0
-  case "$mode" in performance|fast) disable=1 ;; esac
+  def_disable=0
+  case "$mode" in performance|fast) def_disable=1 ;; esac
+  disable_n="$(mode_get cpuidle_disable_states "$def_disable")"
+  case "$disable_n" in ''|*[!0-9]*) disable_n=0 ;; esac
+  [ "$disable_n" -gt "$max_state" ] && disable_n=$((max_state + 1))
+  min_disabled=$((max_state - disable_n + 1))
   for cpu in "$S"/sys/devices/system/cpu/cpu[0-9]*; do
     [ -d "$cpu/cpuidle" ] || continue
     for d in "$cpu"/cpuidle/state*; do
       [ -d "$d" ] || continue
       n="${d##*state}"
       case "$n" in ''|*[!0-9]*) continue ;; esac
-      if [ "$n" -eq "$max_state" ]; then
-        write_node "$d/disable" "$disable"
+      if [ "$n" -ge "$min_disabled" ]; then
+        write_node "$d/disable" 1
       else
-        [ "$disable" -eq 0 ] && write_node "$d/disable" 0
+        write_node "$d/disable" 0
       fi
     done
   done
@@ -157,6 +195,7 @@ cmd_apply() {
   [ "$ENABLED" -eq 1 ] || return 0
   mode="${1:-$(tr -d '\r\n ' < "$SD/config.txt" 2>/dev/null)}"
   case "$mode" in powersave|balance|performance|fast) ;; *) mode=balance ;; esac
+  CUR_MODE="$mode"
   [ "$OPT_IO" -eq 1 ] && apply_io
   [ "$OPT_VM" -eq 1 ] && apply_vm
   [ "$OPT_WALT" -eq 1 ] && apply_walt

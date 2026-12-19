@@ -1,0 +1,46 @@
+name: build
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+jobs:
+  rust-daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - name: Build Rust daemon (aarch64 static musl)
+        run: |
+          cd daemon-rs
+          LLD=$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=$LLD cargo build --release --target aarch64-unknown-linux-musl
+          mkdir -p ../rust
+          cp target/aarch64-unknown-linux-musl/release/MW_CpuSpeedController ../rust/MW_CpuSpeedController
+          chmod 755 ../rust/MW_CpuSpeedController
+      - name: Unit tests
+        run: cd daemon-rs && cargo test --release
+      - name: Package module zip
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          out = f"G_CTS-{os.environ.get('GITHUB_REF_NAME','dev')}.zip"
+          skip_top = {'README.md','README.zh-CN.md','CORE_FUNCTIONS.md','DEEP_RESEARCH.md','SOC_OPTIMIZATION.md','SUPPORTED_SOC.md','调度说明.md','updateLog.txt','.gitattributes','update.json','changelog.txt','third_party','daemon-rs','.github'}
+          execb = {'update-binary','MW_CpuSpeedController'}
+          with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for dp,dns,fns in os.walk('.'):
+                  dns[:] = [d for d in dns if d != '.git' and d not in skip_top]
+                  for fn in fns:
+                      full=os.path.join(dp,fn); rel=os.path.relpath(full,'.').replace('\\','/')
+                      if rel.split('/')[0] in skip_top or fn.endswith('.zip') or rel=='vtools/ab_sample.sh': continue
+                      mode = 0o755 if (fn.endswith('.sh') or fn in execb) else 0o644
+                      zi = zipfile.ZipInfo.from_file(full, rel); zi.compress_type = zipfile.ZIP_DEFLATED
+                      zi.external_attr = (mode & 0o7777) << 16
+                      z.writestr(zi, open(full,'rb').read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+          print('packaged', out)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: module-zip
+          path: G_CTS-*.zip

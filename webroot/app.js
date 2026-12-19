@@ -316,6 +316,11 @@ tail -n 300 "$SD/log.txt" > "$out/daemon.log" 2>/dev/null
 if tar -czf "$out.tar.gz" -C "$SD" "$(basename "$out")" 2>/dev/null; then rm -rf "$out"; echo "$out.tar.gz"; else echo "$out"; fi`, 20000);
     return (r.stdout || '').trim().split('\n').pop() || '';
   },
+  async schema() { const r = await sh(`cat ${MOD}/schema.tsv 2>/dev/null`); return r.stdout || ''; },
+  async daemonStatus() { const r = await sh(`cat ${SD}/daemon.status 2>/dev/null`); return r.stdout || ''; },
+  async exportConfig() { const r = await sh(`cd ${SD} && n=config-export-$(date +%Y%m%d-%H%M%S).ini && cp -f config.ini "$n" && echo "$n"`); return (r.stdout || '').trim(); },
+  async exportLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; const r = await sh(`cd ${SD} && n=log-export-$(date +%Y%m%d-%H%M%S).log && cp -f '${f}' "$n" 2>/dev/null && echo "$n"`); return (r.stdout || '').trim(); },
+  async deleteBackup(name) { if (!/^config\.ini\.(bak\.[0-9-]+|last)$/.test(name)) return false; const r = await sh(`rm -f ${SD}/'${name}'`); return r.errno === 0; },
   async setDaemonImpl(impl) {
     const v = impl === 'rust' ? 'rust' : 'prebuilt';
     const r = await sh(`mkdir -p ${SD} && printf '%s\\n' '${v}' > ${SD}/daemon.impl`);
@@ -394,7 +399,7 @@ const S = {
   info: null, ini: null, mode: 'balance', running: false, demo: false, ready: false, error: null,
   page: 'home', tab: 'mode', edit: 'balance', live: null, busy: false, saving: false,
   logs: null, logLv: 'ALL', logQ: '', logSrc: 'daemon', open: { freq: true },
-  extras: null, chartMetric: 'temp',
+  extras: null, chartMetric: 'temp', chartRange: 'all', chartRows: [], logAuto: false, logMod: 'ALL', dstatus: null,
   clusters: [], profile: '', soc: null,
 };
 
@@ -693,18 +698,20 @@ function renderHome() {
     <div class="big">${ic(m.icon)}<div><div class="lbl">当前模式</div><div class="mname" data-hero-name>${m.name}</div></div></div>
   </section>
   ${S.live?.screen?.prev && MID[S.live.screen.prev] && S.mode === 'powersave' ? `<div class="note">${ic('leaf')}<div class="grow"><b>息屏自动省电中</b><div>已切到省电档，亮屏后将恢复「${esc(MID[S.live.screen.prev].name)}」。</div></div></div>` : ''}
-  <p class="hint" style="margin:2px 0 14px">模式切换由 Scene 接管（写入 /data/powercfg.sh）；本页仅显示当前模式与实时频率。</p>
+  <p class="hint" style="margin:2px 0 14px">模式切换由 Scene 接管（写入 /data/powercfg.sh）；本页仅显示当前模式与实时频率。${S.extras ? ` Scene：${S.extras.sceneReady ? '接口已部署' : '未检测到 /data/powercfg.json'} · 当前 state=${esc(S.extras.sceneMode || '未知')}` : ''}</p>
   <h2 class="sec">实时频率</h2>
   <section class="card" id="live">${S.clusters.map((c, i) => `
     <div class="cl" data-cl="${i}"><div class="hd"><div class="nm">${c.name}<small>cpu${c.cpus}${c.arch ? ' · ' + c.arch : ''} · p${c.policy}</small></div><div class="cf"><span data-cur>–</span><u>GHz</u></div></div>
       <div class="bar"><div class="cur" data-barcur style="width:0"></div><div class="tk" data-tk style="left:0"></div></div>
-      <div class="meta"><span>硬件 ${fmtG(c.hw)}</span><span data-gov></span></div></div>`).join('')}
+      <div class="meta"><span>硬件 ${fmtG(c.hw)}</span><span data-gov></span><span data-pct></span></div></div>`).join('')}
     <div class="legend-row"><span><b></b>当前</span><span><b class="l"></b>系统允许上限</span></div>
     <div class="chips" style="margin-top:12px" id="chips"></div>
   </section>
   <h2 class="sec">采样曲线</h2>
   <section class="card" id="tmcard">
-    <div class="seg" role="tablist">${[['temp', '温度'], ['cap', '电量'], ['freq', '频率']].map(([k, n]) => `<button class="press ${S.chartMetric === k ? 'on' : ''}" data-chart="${k}" role="tab">${n}</button>`).join('')}</div>
+    <div class="seg" role="tablist">${[['temp', '温度'], ['cap', '电量'], ['freq', '频率'], ['all', '全部']].map(([k, n]) => `<button class="press ${S.chartMetric === k ? 'on' : ''}" data-chart="${k}" role="tab">${n}</button>`).join('')}</div>
+    <div class="chips" style="margin-top:8px">${[['1h', '1 小时'], ['6h', '6 小时'], ['24h', '24 小时'], ['all', '全部']].map(([k, n]) => `<button class="chip press ${S.chartRange === k ? 'sel' : ''}" data-range="${k}">${n}</button>`).join('')}
+      <button class="chip press" data-chartexp="csv">导出 CSV</button><button class="chip press" data-chartexp="svg">导出 SVG</button></div>
     <div id="tmchart" style="margin-top:10px;min-height:120px;color:var(--primary)"><div class="hint">加载采样数据…</div></div>
     <div class="hint" id="tmhint" style="margin-top:6px"></div>
   </section>`;
@@ -721,6 +728,7 @@ function tickPaint() {
     const tk = $('[data-tk]', el);
     if (tk) { tk.style.left = pct(d.max, c.hw) + '%'; tk.style.display = d.max > 0 ? '' : 'none'; }
     $('[data-gov]', el).textContent = d.gov || '';
+    const pc = $('[data-pct]', el); if (pc) pc.textContent = d.max > 0 ? `占上限 ${Math.round(d.cur / d.max * 100)}%` : '';
   });
   const ch = $('#chips'); if (!ch) return; const b = L.bat;
   const charging = b && /^(Charging|Full)$/i.test(String(b.st || '').trim());
@@ -749,7 +757,7 @@ async function pollLive() {
 /* ───────── 调校页 ───────── */
 function renderTune() {
   const p = $('#page-tune'); if (!S.ready || S.error) { p.innerHTML = ''; return; }
-  p.innerHTML = `<div class="tabs" role="tablist"><button class="press ${S.tab === 'mode' ? 'on' : ''}" data-tab="mode" role="tab">模式参数</button><button class="press ${S.tab === 'global' ? 'on' : ''}" data-tab="global" role="tab">全局功能</button></div>` +
+  p.innerHTML = `<label class="search" style="margin-bottom:10px">${ic('search')}<input id="tuneq" type="search" placeholder="搜索参数名称/键名" value="${esc(S.tuneQ || '')}" aria-label="搜索参数"></label><div class="tabs" role="tablist"><button class="press ${S.tab === 'mode' ? 'on' : ''}" data-tab="mode" role="tab">模式参数</button><button class="press ${S.tab === 'global' ? 'on' : ''}" data-tab="global" role="tab">全局功能</button></div>` +
     (S.tab === 'mode' ? modeTab() : globalTab());
 }
 function modeTab() {
@@ -760,6 +768,7 @@ function modeTab() {
       ticks: [] })
     : fNum(m, c.key + 'CoreMaxFreq', c.name + ' 模式上限', 'kHz', 0, 5000000, m === 'fast')).join('');
   const sum = S.clusters.map(c => fmtG(capOf(m, c))).join(' / ');
+  const actSum = S.clusters.map(c => { const d = S.live && S.live.pol ? S.live.pol[c.policy] : null; return d ? fmtG(d.max) : '–'; }).join(' / ');
   const gv = I.get(m, 'scaling_governor');
   const govs = S.clusters.length ? S.clusters[0].govs.filter(g => S.clusters.every(c => c.govs.includes(g))) : [];
   const pars = []; for (let n = 1; n <= 12; n++) { const nm = I.get('ParamSchedPath', 'ParamSchedPath' + n); if (nm) pars.push([n, nm]); }
@@ -775,8 +784,8 @@ function modeTab() {
   const usum = `前台应用 ${g('UclampTopAppMin')}–${g('UclampTopAppMax')} · 前台 ${g('UclampForeGroundMin')}–${g('UclampForeGroundMax')} · 后台 ${g('UclampBackGroundMin')}–${g('UclampBackGroundMax')}`;
   const mins = S.clusters.filter(c => I.has(m, c.key + 'CoreMinFreq') && c.freqs.length).map((c, i) => fSlider({ s: m, k: c.key + 'CoreMinFreq', t: 'fq', c: S.clusters.indexOf(c), kind: 'Min', stops: [0, ...c.freqs], label: c.name + ' 频率下限' })).join('');
   return `<div class="mode-pick" role="tablist" aria-label="选择要调校的模式">${chips}</div>
-  <p class="hint" style="margin:2px 0 12px">当前生效档位由 Scene 切换；此处仅编辑所选档位的参数，保存后由守护进程应用。</p>
-  ${card('freq', '频率上限', sum + ' GHz', (m === 'fast' ? '<p class="hint">极速档安装时按设备可读取的最高频点自动校准；信息不可读时保留配置值。</p>' : '') + freq)}
+  <div style="display:flex;gap:8px;align-items:center;margin:2px 0 10px"><p class="hint" style="margin:0;flex:1">当前生效档位由 Scene 切换；此处仅编辑所选档位的参数，保存后由守护进程应用。</p><button class="btn tonal press" data-act="resetmode">重置本档为默认</button></div>
+  ${card('freq', '频率上限', sum + ' GHz（实际 ' + actSum + ' GHz）', (m === 'fast' ? '<p class="hint">极速档安装时按设备可读取的最高频点自动校准；信息不可读时保留配置值。</p>' : '') + freq)}
   ${card('gov', '调速器与响应', gv, gov)}
   ${card('uclamp', '负载约束 (uclamp)', usum,
     uc('前台应用', 'UclampTopAppMin', 'UclampTopAppMax') + fSwitch(m, 'UclampTopApplatency_sensitive', '前台应用延迟敏感', '优先低延迟唤醒，更跟手但更耗电', '1', '0') +
@@ -904,15 +913,18 @@ function renderLog() {
   const svc = S.logSrc === 'service';
   const cnt = k => (k === 'ALL' ? S.logs.length : S.logs.filter(x => x.lv === k).length);
   const q = S.logQ.trim().toLowerCase();
-  const rows = S.logs.filter(x => (S.logLv === 'ALL' || x.lv === S.logLv) && (!q || x.m.toLowerCase().includes(q)));
+  const MODF = { SCREEN: '[screen]', SNAPSHOT: 'snapshot', SYSTUNE: '[systune]', TELEMETRY: '[telemetry]' };
+  const rows = S.logs.filter(x => (S.logLv === 'ALL' || x.lv === S.logLv) && (S.logMod === 'ALL' || (x.m + ' ' + x.lv).toLowerCase().includes((MODF[S.logMod] || '').toLowerCase())) && (!q || x.m.toLowerCase().includes(q)));
   p.innerHTML = `
   <div class="logbar"><label class="search">${ic('search')}<input id="q" type="search" placeholder="搜索日志" value="${esc(S.logQ)}" aria-label="搜索日志"></label>
     <button class="icon-btn press" data-act="refreshlog" aria-label="刷新">${ic('refresh')}</button>
+    <button class="icon-btn press ${S.logAuto ? 'on' : ''}" data-act="logauto" aria-label="自动刷新" style="${S.logAuto ? 'color:var(--primary)' : ''}">${ic('auto')}</button>
+    <button class="icon-btn press" data-act="exportlog" aria-label="导出日志">${ic('save')}</button>
     <button class="icon-btn press" data-act="copylog" aria-label="复制">${ic('copy')}</button>
     <button class="icon-btn press" data-act="clearlog" aria-label="清空">${ic('trash')}</button></div>
-  <div class="chips" style="margin-bottom:12px">
+  <div class="chips" style="margin-bottom:8px">
     <button class="chip press ${!svc ? 'sel' : ''}" data-logsrc="daemon">调度日志</button>
-    <button class="chip press ${svc ? 'sel' : ''}" data-logsrc="service">服务日志</button>
+    <button class="chip press ${svc ? 'sel' : ''}" data-logsrc="service">服务日志</button>${[['ALL', '全部模块'], ['SCREEN', '[screen]'], ['SNAPSHOT', 'snapshot'], ['SYSTUNE', '[systune]'], ['TELEMETRY', '[telemetry]']].map(([k, n]) => `<button class="chip press ${S.logMod === k ? 'sel' : ''}" data-logmod="${k}">${n}</button>`).join('')}
   </div>
   <div class="chips" style="margin-bottom:12px">${LV.map(([k, n]) => `<button class="chip press ${S.logLv === k ? 'sel' : ''}" data-lv="${k}">${n} ${cnt(k)}</button>`).join('')}</div>
   ${rows.length ? `<div class="logs mono">${rows.map(x => `<div class="ln ${x.lv}">${x.t ? `<time>${x.t.slice(0, 8)}</time>` : ''}<span>${esc(x.m)}</span></div>`).join('')}</div>`
@@ -973,6 +985,8 @@ function renderSet() {
     <button class="item press" data-act="snapview">${ic('info')}<div class="grow"><div class="t">查看接管前快照</div><div class="s">显示快照项数、时间与文件路径</div></div></button>
     <button class="item press" data-act="snaprestore">${ic('history')}<div class="grow"><div class="t">手动还原接管前快照</div><div class="s">将快照中的原始 sysfs 值写回（排查/卸载前使用）</div></div></button>
     <button class="item press" data-act="diag">${ic('save')}<div class="grow"><div class="t">导出诊断包</div><div class="s">打包 config.ini、日志、关键 sysfs 与状态到 $SD/diag-*.tar.gz</div></div></button>
+    <button class="item press" data-act="exportcfg">${ic('down')}<div class="grow"><div class="t">导出当前配置</div><div class="s">复制 config.ini 到 $SD/config-export-*.ini</div></div></button>
+    <button class="item press" data-act="delbak">${ic('trash')}<div class="grow"><div class="t">删除旧备份</div><div class="s">清理 config.ini.bak.* / config.ini.last</div></div></button>
     <button class="item press" data-act="restart">${ic('power')}<div class="grow"><div class="t">重启调度守护进程</div><div class="s">${S.running ? '当前运行中' : '当前未运行'}</div></div></button></section>
   <h2 class="sec">附加功能</h2>
   <section class="card" style="padding-top:4px;padding-bottom:4px">
@@ -988,6 +1002,7 @@ function renderSet() {
     <div class="kv"><span>处理器</span><span>${esc(S.ini.get('meta', 'name'))}${S.profile ? ' · ' + S.profile : ''}</span></div>
     <div class="kv"><span>内核</span><span>${esc(S.info.prop.kern || '')}</span></div>
     <div class="kv"><span>作者</span><span>Ghost（基于 MoWei 二改）</span></div>
+    <div class="kv"><span>守护进程状态</span><span>${esc(S.dstatus ? `${S.dstatus.impl === 'rust' ? 'Rust ' + (S.dstatus.version || '') : '预编译'} · 模式 ${S.dstatus.mode || '?'} · 警告 ${S.dstatus.warnings || 0}${S.dstatus.last_error ? ' · 最近错误：' + S.dstatus.last_error : ''}` : '读取中…')}</span></div>
     <p class="hint" style="margin:8px 0 0">本模块不内置模式切换入口；模式由 Scene 等外部工具通过 /data/powercfg.sh 接管，本页面用于查看状态与调校参数。</p></section>`;
 }
 /* ───────── 采样曲线（纯前端，读取 telemetry/status.csv） ───────── */
@@ -1048,24 +1063,46 @@ async function loadTelemetryChart() {
     const tempRaw = +f[4]; const cap = +f[3];
     const temp = isFinite(tempRaw) ? (tempRaw > 1000 ? tempRaw / 1000 : tempRaw / 10) : NaN;
     let sum = 0, cnt = 0;
-    for (let p = 6; p <= 13; p++) {
-      const v = String(f[p] || '').split('/')[0];
-      const n = +v; if (n > 0) { sum += n; cnt++; }
-    }
-    const freq = cnt ? sum / cnt / 1000 : NaN;
-    rows.push({ t: epoch, temp, cap, freq, mode: f[2] || '' });
+    for (let p = 6; p <= 13; p++) { const v = +String(f[p] || '').split('/')[0]; if (v > 0) { sum += v; cnt++; } }
+    rows.push({ t: epoch, temp, cap, freq: cnt ? sum / cnt / 1000 : NaN, mode: f[2] || '', raw: lines[i] });
   }
+  const now = rows[rows.length - 1]?.t || Math.floor(Date.now() / 1000);
+  const rangeSec = { '1h': 3600, '6h': 21600, '24h': 86400, all: 0 }[S.chartRange] || 0;
+  const filtered = (rangeSec ? rows.filter(r => r.t >= now - rangeSec) : rows).slice(-600);
+  S.chartRows = filtered;
   const metric = S.chartMetric || 'temp';
-  const cfg = { temp: ['temp', '°C'], cap: ['cap', '%'], freq: ['freq', ' MHz'] }[metric] || ['temp', '°C'];
-  const pts = rows.slice(-240).map(r => ({ t: r.t, v: r[cfg[0]] })).filter(p => isFinite(p.v));
+  const cfg = { temp: ['temp', '°C'], cap: ['cap', '%'], freq: ['freq', ' MHz'] }[metric];
+  if (metric === 'all') {
+    const series = [['temp', '温度', 1], ['cap', '电量', 0.65], ['freq', '频率', 0.35]];
+    box.innerHTML = chartSvgMulti(filtered, series);
+    if (hint) hint.textContent = `最近 ${filtered.length} 条样本 · 三条曲线按各自量程归一化（温度/电量/平均频率）`;
+    return;
+  }
+  const pts = filtered.map(r => ({ t: r.t, v: r[cfg[0]] })).filter(p => isFinite(p.v));
   box.innerHTML = chartSvg(pts, cfg[1]);
   if (hint) {
-    const last = pts[pts.length - 1];
-    const modes = [...new Set(rows.slice(-240).map(r => MID[r.mode]?.name).filter(Boolean))];
-    hint.textContent = last
-      ? `最近 ${pts.length} 条样本${modes.length ? ' · 涉及档位：' + modes.join('/') : ''}${last ? ` · 最新 ${last.v.toFixed(last.v >= 100 ? 0 : 1)}${cfg[1]}` : ''}`
-      : '当前指标暂无有效数据';
+    const vals = pts.map(p => p.v); const last = vals[vals.length - 1];
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const modes = [...new Set(filtered.map(r => MID[r.mode]?.name).filter(Boolean))];
+    hint.textContent = last ? `最近 ${pts.length} 条 · 最新 ${last.toFixed(1)}${cfg[1]} · 平均 ${avg.toFixed(1)} · 最低 ${Math.min(...vals).toFixed(1)} · 最高 ${Math.max(...vals).toFixed(1)}${modes.length ? ' · 档位：' + modes.join('/') : ''}` : '当前指标暂无有效数据';
   }
+}
+function chartSvgMulti(rows, series) {
+  const W = 600, H = 150, L = 42, R = 12, T = 12, B = 22;
+  const valid = rows.filter(r => isFinite(r.temp) && isFinite(r.cap) && isFinite(r.freq));
+  if (valid.length < 2) return '<div class="hint">样本不足（至少需要 2 条）</div>';
+  const px = i => L + (i / (valid.length - 1)) * (W - L - R);
+  const py = (v, mn, mx) => T + (1 - (v - mn) / (mx - mn || 1)) * (H - T - B);
+  const lines = series.map(([key, name, op]) => {
+    const vals = valid.map(r => r[key]);
+    let mn = Math.min(...vals), mx = Math.max(...vals); if (mn === mx) { mn -= 1; mx += 1; }
+    const pts = valid.map((r, i) => `${px(i).toFixed(1)},${py(r[key], mn, mx).toFixed(1)}`).join(' ');
+    return `<polyline points="${pts}" fill="none" stroke="currentColor" stroke-opacity="${op}" stroke-width="2" stroke-linejoin="round"/>`;
+  }).join('');
+  const hm = t => { const d = new Date(t * 1000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="150" role="img" aria-label="采样曲线">${lines}
+    <text x="${L}" y="${H - 5}" font-size="10" fill="currentColor" fill-opacity=".6">${hm(valid[0].t)}</text>
+    <text x="${W - R}" y="${H - 5}" text-anchor="end" font-size="10" fill="currentColor" fill-opacity=".6">${hm(valid[valid.length - 1].t)}</text></svg>`;
 }
 
 /* ───────── 配置校验与差异 ───────── */
@@ -1074,9 +1111,28 @@ async function showConfigCheck() {
   let defText = '';
   try { defText = await api.defaultConfig(); } catch { /* ignore */ }
   const def = defText ? new Ini(defText) : null;
+  let schemaText = ''; try { schemaText = await api.schema(); } catch { /* ignore */ }
+  const schema = {};
+  String(schemaText || '').split('\n').forEach(ln => {
+    if (!ln || ln.startsWith('#')) return;
+    const f = ln.split('\t'); if (f.length >= 5) schema[f[0] + '/' + f[1]] = { type: f[2], min: +f[3], max: +f[4] };
+  });
   const issues = [], diffs = [];
-  if (def) {
+  if (Object.keys(schema).length) {
+    cur.order.forEach(id => {
+      const sc = schema[id]; const e = cur.map[id];
+      if (!sc) { issues.push(`未知键：[${e.sec}] ${e.key} = ${e.v}`); return; }
+      if (sc.type === 'num' || sc.type === 'float') {
+        const n = +e.v;
+        if (e.v !== '' && (!isFinite(n) || n < sc.min || n > sc.max)) issues.push(`数值越界/非法：[${e.sec}] ${e.key} = ${e.v}（允许 ${sc.min}..${sc.max}）`);
+      } else if (sc.type === 'bool') {
+        if (!/^(true|false|1|0|on|off|yes|no)$/i.test(e.v.trim())) issues.push(`布尔值非法：[${e.sec}] ${e.key} = ${e.v}`);
+      }
+    });
+  } else if (def) {
     cur.order.forEach(id => { if (!def.map[id]) issues.push(`非默认/未知键：[${cur.map[id].sec}] ${cur.map[id].key} = ${cur.map[id].v}`); });
+  }
+  if (def) {
     def.order.forEach(id => {
       const de = def.map[id], ce = cur.map[id];
       if (!ce) diffs.push(`缺失键：[${de.sec}] ${de.key}（默认 ${de.v}）`);
@@ -1138,7 +1194,7 @@ function showPage(id) {
   ({ home: () => { renderHome(); pollLive(); }, tune: renderTune, log: () => loadLog(true), set: () => { renderSet(); refreshExtras().then(() => { if (S.page === 'set') renderSet(); }); } })[id]();
 }
 function rerenderAll() { renderHome(); renderTune(); renderLog(); renderSet(); paintConn(); }
-async function refreshExtras() { try { S.extras = parseExtras(await api.extras()); } catch { /* 忽略读取失败，保持旧值 */ } }
+async function refreshExtras() { try { S.extras = parseExtras(await api.extras()); } catch { /* 忽略读取失败，保持旧值 */ } try { const t = await api.daemonStatus(); S.dstatus = t ? JSON.parse(t) : null; } catch { S.dstatus = null; } }
 async function loadConfig() {
   const text = await api.readConfig(); if (!text) throw new Error('config');
   S.iniText = text; S.ini = new Ini(text); buildContext();
@@ -1177,6 +1233,29 @@ async function doAct(a, el) {
       if (!ok) return toast('写入 telemetry.conf 失败');
       await refreshExtras(); rerenderAll();
       return toast(next ? '数据采样已开启' : '数据采样已关闭');
+    }
+    case 'resetmode': {
+      let dt = ''; try { dt = await api.defaultConfig(); } catch {}
+      if (!dt) return toast('未找到 config.default.ini');
+      const def = new Ini(dt); const m = S.edit; let n = 0;
+      S.ini.keys(m).forEach(k => { if (def.has(m, k)) { const dv = def.get(m, k); if (S.ini.get(m, k) !== dv) { S.ini.set(m, k, dv); n++; } } });
+      renderTune(); return toast(n ? `已恢复本档 ${n} 项默认值（尚未保存）` : '本档已是默认值');
+    }
+    case 'logauto': S.logAuto = !S.logAuto; renderLog(); return toast(S.logAuto ? '日志自动刷新已开启（3 秒）' : '日志自动刷新已关闭');
+    case 'exportlog': {
+      const n = await api.exportLog(S.logSrc);
+      return toast(n ? '日志已导出：' + n : '导出日志失败');
+    }
+    case 'exportcfg': {
+      const n = await api.exportConfig();
+      return toast(n ? '配置已导出：' + n : '导出配置失败');
+    }
+    case 'delbak': {
+      const l = (await api.backups()).filter(x => /^config\.ini\.(bak\.|last)/.test(x));
+      if (!l.length) return toast('没有可删除的备份');
+      const v = await dialog({ title: '删除旧备份', body: l.slice(0, 12).map(n => `<button class="opt press" data-pick="${esc(n)}">${ic('trash')}<span>${esc(n)}</span></button>`).join(''), acts: [{ t: '取消', v: null }] });
+      if (v) { const ok = await api.deleteBackup(v); return toast(ok ? '已删除 ' + v : '删除失败'); }
+      return;
     }
     case 'cfgcheck': { await showConfigCheck(); return; }
     case 'snapview': {
@@ -1240,13 +1319,22 @@ async function doAct(a, el) {
   }
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-nav],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-chart],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
+  const t = e.target.closest('[data-nav],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-logmod],[data-theme],[data-seed],[data-pref],[data-chart],[data-range],[data-chartexp],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
   if (!t) return; const d = t.dataset;
   if (d.nav) showPage(d.nav);
   else if (d.acc) { S.open[d.acc] = !S.open[d.acc]; const c = t.closest('.card'); c.classList.toggle('open', S.open[d.acc]); t.setAttribute('aria-expanded', S.open[d.acc]); }
   else if (d.tab) { S.tab = d.tab; renderTune(); }
   else if (d.edit) { S.edit = d.edit; renderTune(); }
   else if (d.chart) { S.chartMetric = d.chart; renderHome(); }
+  else if (d.range) { S.chartRange = d.range; renderHome(); }
+  else if (d.chartexp) {
+    const rows = S.chartRows || [];
+    let blob, name;
+    if (d.chartexp === 'csv') { blob = new Blob(['time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max\n' + rows.map(r => r.raw).join('\n')], { type: 'text/csv' }); name = 'gcts-telemetry.csv'; }
+    else { const svg = $('#tmchart svg'); if (!svg) return toast('暂无图表可导出'); blob = new Blob([svg.outerHTML], { type: 'image/svg+xml' }); name = 'gcts-chart.svg'; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); return toast('已导出 ' + name);
+  }
+  else if (d.logmod) { S.logMod = d.logmod; renderLog(); }
   else if (d.act) doAct(d.act, t);
   else if (d.lv) { S.logLv = d.lv; renderLog(); }
   else if (d.logsrc) { if (S.logSrc !== d.logsrc) { S.logSrc = d.logsrc; S.logs = null; renderLog(); loadLog(true); } }
@@ -1265,6 +1353,10 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { S.logQ = e.target.value; S.keepFocus = true; renderLog(); S.keepFocus = false; }
+  if (e.target.id === 'tuneq') {
+    S.tuneQ = e.target.value; const q = S.tuneQ.trim().toLowerCase();
+    $$('#page-tune .fld').forEach(el => { el.style.display = !q || el.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  }
 });
 $('#main').addEventListener('scroll', e => $('#appbar').classList.toggle('scrolled', e.target.scrollTop > 4), { passive: true });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pollLive(); });
@@ -1290,4 +1382,5 @@ async function boot() {
 }
 boot();
 setInterval(pollLive, 5000);
+setInterval(() => { if (S.logAuto && S.page === 'log' && S.ready && !S.error) loadLog(false); }, 3000);
 })();

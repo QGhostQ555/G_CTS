@@ -219,13 +219,46 @@ if [ -f "$SD/config.ini" ]; then
     rm -f "$old_bak"
   done
 fi
-cp -f "$SRC" "$SD/config.ini"
+if [ -f "$SD/config.ini" ] && [ -s "$SD/config.ini" ]; then
+  # 升级配置合并：保留旧配置中仍存在的键值，新模板新增键自动补齐，已移除键（如不存在的 BigCore）丢弃
+  if awk '
+    function trim(x){ sub(/^[ \t]+/,"",x); sub(/[ \t]+$/,"",x); return x }
+    FNR==NR {
+      line=$0; sub(/\r$/,"",line); t=trim(line);
+      if (t ~ /^\[/) { sec=t; gsub(/^\[|\].*$/,"",sec); next }
+      if (t=="" || t ~ /^[#;]/) next
+      p=index(t,"="); if (!p) next
+      k=trim(substr(t,1,p-1)); v=trim(substr(t,p+1));
+      if (k!="") oldv[sec SUBSEP k]=v;
+      next
+    }
+    {
+      line=$0; cr=""; if (sub(/\r$/,"",line)) cr="\r";
+      t=trim(line);
+      if (t ~ /^\[/) { sec=t; gsub(/^\[|\].*$/,"",sec); print line cr; next }
+      if (t=="" || t ~ /^[#;]/) { print line cr; next }
+      p=index(t,"="); if (!p) { print line cr; next }
+      k=trim(substr(t,1,p-1));
+      if ((sec SUBSEP k) in oldv) print substr(line,1,index(line,"=")) " " oldv[sec SUBSEP k] cr;
+      else print line cr;
+    }
+  ' "$SD/config.ini" "$SRC" > "$SD/config.ini.merge" 2>/dev/null && [ -s "$SD/config.ini.merge" ]; then
+    mv -f "$SD/config.ini.merge" "$SD/config.ini"
+    say "  已合并旧配置：保留用户调校值，补齐新版本新增键"
+  else
+    rm -f "$SD/config.ini.merge"
+    cp -f "$SRC" "$SD/config.ini"
+    say "  已复制 $cpu_name 的四档配置到 $SD/config.ini"
+  fi
+else
+  cp -f "$SRC" "$SD/config.ini"
+  say "  已复制 $cpu_name 的四档配置到 $SD/config.ini"
+fi
 echo "$cfgname" > "$MODPATH/profile"
 ini_ensure_false "$SD/config.ini" function DisableQcomGpu ||
   abort "! 无法将旧版 GPU Boost 开关固定为关闭"
 ini_ensure_false "$SD/config.ini" Other AdjQcomBus_dcvs ||
   abort "! 无法将旧版 GPU 总线开关固定为关闭"
-say "  已复制 $cpu_name 的四档配置到 $SD/config.ini"
 say "  旧配置已备份为 config.ini.bak.*（保留最近 3 份）"
 
 sec "本机能力检测"

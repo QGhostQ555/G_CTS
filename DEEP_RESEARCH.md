@@ -349,3 +349,56 @@
 | 安装文本 | 移除「附加功能默认状态」中的按应用自动切档行 |
 | 文档/描述 | README/调度说明/功能总览/文件表/功耗表移除 app_mode；`module.prop` 描述改为「…温度/电量/帧率守护与数据采样；保留厂商温控，按应用切档由 Scene 接管」；README 注明 Scene 通过 `/data/powercfg.sh` 接管按应用档位 |
 | 版本 | v6.1.45-Ghost（versionCode 20261086）；update.json 同步并刷新 jsDelivr 缓存 |
+
+---
+
+## 16. v6.1.51 实施记录：WebUI 移除切档入口 + cpuset 拓扑修正
+
+| 项目 | 实施内容 |
+|---|---|
+| WebUI 移除切档 | 删除调度页「切换模式」四档卡片、`api.setMode`、`setMode()` 校验/撤销逻辑与点击分发；调校页删除「设为当前模式」按钮，仅保留四档参数编辑；首页显示当前模式（只读）并每 5 秒轮询 `config.txt`/sysfs 刷新当前频率与系统允许上限 |
+| Scene 接管 | 模式切换统一由 Scene 调用 `/data/powercfg.sh <mode>` 写入 `config.txt`；保留 `pedestal → performance`、`auto → balance`、`igoned`（保持当前档位）、`init` 别名 |
+| cpuset 修正 | SDM8G3：`restricted`/`system_background` 由 `0-5`（含大核）修正为小核簇 `0-1`；SDM8G2：`system_background` 由 `0-3`（含 cpu3 大核）修正为 `0-2` |
+| 文档 | README/调度说明更新页面导航、模式显示与调校说明、cpuset 描述；`customize.sh` 安装提示改为 Scene 接管 |
+
+---
+
+## 17. 后续可添加功能与参数优化路线
+
+### 17.1 可直接落地的参数优化（低风险）
+
+| 优先级 | 项目 | 现状 | 建议 |
+|---|---|---|---|
+| P0 | SDM8G3 cpuset | `restricted/system_background=0-5` 含 A720 大核 | 已改为 `0-1`（小核簇），避免后台/系统任务占用大核 |
+| P0 | SDM8G2 cpuset | `system_background=0-3` 含 cpu3（A715 大核） | 已改为 `0-2` |
+| P1 | AffintySetter 绑核 | 守护进程硬编码把系统线程绑到 CPU 0-2 | 8G3 小核仅 0-1，0-2 含一个 A720；若后续重写守护进程应按小核簇实际范围；现阶段 8G3 可考虑关闭该项 |
+| P1 | 升级保留用户调校 | 安装器每次用模板覆盖 `config.ini`（旧文件仅备份） | 同 SoC 升级时保留用户 `config.ini`，只补齐新增键与迁移默认值（如 `LaunchBoost=false`），避免调校丢失 |
+| P1 | I/O 队列补全 | 守护进程仅切 scheduler（`none`），`read_ahead_kb`/`nr_requests`/`rq_affinity` 无入口 | 新增 `vtools/io_tune.sh`（开机+切档后写）：`read_ahead_kb=128`、`nr_requests=128`、`rq_affinity=2`、`nomerges=2`、`iostats=0`；同步纳入 `snapshot.sh` |
+| P1 | VM/内存参数 | 无 | `swappiness=100`（Android 默认）/60、`dirty_ratio=20`、`dirty_background_ratio=5`、`extra_free_kbytes=8192~16384`、`watermark_scale_factor=100`；按 RAM 分档，需纳入快照 |
+| P2 | WALT 参数 | 仅 `hispeed_load`/`pl`/rate_limit | 补 `sched_ravg_window`、`sched_init_task_load`、`sched_upmigrate/downmigrate`（仅 `/proc/sys/walt/*` 存在时写入，按档位区分） |
+| P2 | 网络参数 | 仅 `NetworkOpt` 布尔 | `tcp_congestion_control`（可用 bbr 时）、`tcp_fastopen=3`、`tcp_sack=1`、`tcp_timestamps=1`、`tcp_rmem/wmem` 适度放大；纳入快照 |
+| P2 | CPUIdle 细调 | 仅 governor | 按档位禁用最深 idle state（`cpuidle/state*/disable`）仅在高性能/极速档考虑，需逐机型验证延迟与功耗 |
+| P2 | uclamp 分档细化 | S/A/B 三级 | 用 `telemetry report` 采集各档平均/最高温度与频率，针对 powersave `UclampTopAppMax` 90→80、fast `UclampForeGroundMax` 等做小步验证 |
+| P2 | hispeed_load 分机型 | walt 92/86/76/66、schedutil 95/90/80/70 | 结合 telemetry 的当前频率/上限比值调参：长期贴上限的档位适当降低 hispeed_load，长期低频的档位提高 |
+| P2 | 调度粒度 | `sched_wakeup_granularity_ns=1.5ms`、`sched_nr_migrate=32`、`sched_min_granularity_ns=2ms` | 可脚本补 `sched_latency_ns`（6–10ms）、`sched_migration_cost_ns`（0.5–1ms）按档位区分；需先验证内核是否可写 |
+
+### 17.2 可添加的功能（脚本/WebUI 层，不改预编译二进制）
+
+| 优先级 | 功能 | 说明 |
+|---|---|---|
+| P1 | WebUI 数据采样图表 | 直接解析 `$SD/telemetry/status.csv` 画各档位频率/温度/电量折线（纯前端，无新增常驻进程）；支持时间范围与档位筛选 |
+| P1 | 升级配置合并 | 安装器按 SoC 保留用户调校值，仅补充新键；备份列表支持一键回滚并校验键合法性 |
+| P1 | 配置校验/差异视图 | WebUI 显示与默认模板的差异、非法/未知键、当前设备不支持的键；安装器输出精简为「保留 N 项 / 更新 M 项」 |
+| P2 | 快照查看与手动还原 | WebUI 设置页显示快照项数/时间/路径，支持查看差异与「还原到本次开机原始状态」按钮（调用 `snapshot.sh restore`） |
+| P2 | 屏幕状态感知增强 | 可选「息屏延迟切换秒数」（如 5s 防误触）、充电时不切省电、播放音频/导航时跳过；保持通话中保持档位与防抖 |
+| P2 | Scene 状态指示 | WebUI 显示 `/data/powercfg.json` 是否存在、`state` 文件当前值、Scene 别名列表，方便排查同步问题 |
+| P2 | 日志与诊断增强 | `service.log` 按模块分级（screen/powercfg/snapshot/telemetry）；增加「导出诊断包」按钮（config.ini + 关键 sysfs + 日志） |
+| P3 | telemetry 扩展列 | 增加 GPU 频率、内存可用、电池电流、thermal_zone 温度、平均当前频率；表头版本化迁移（参考 16 列迁移） |
+| P3 | 参数预设 | WebUI 提供「省电优先/均衡/性能优先」三套调校预设（写入各档参数，不切换当前模式） |
+| P3 | 守护进程 Rust 重写（远期） | 才能补齐 per-policy CFS/EEVDF 参数、`sched_base_slice`、I/O 队列参数、动态 boost 状态机，并彻底消除 LaunchBoost 竞争；当前先以脚本层补位 |
+
+### 17.3 已知边界（暂不做）
+
+- 预编译 `MW_CpuSpeedController` 只认 `config.ini` 既有键，新增内核节点（`read_ahead_kb`/`nr_requests`/`rq_affinity`/`sched_latency_ns`/WALT 参数等）只能由脚本写入，且必须纳入 `snapshot.sh` 才能保证卸载/异常退出可还原。
+- 厂商温控（MIUI/ColorOS 等）保持启用，不做接管或禁用。
+- GPU 控制已移除，不再恢复；如需 GPU 调校交给 Scene 或专用模块。

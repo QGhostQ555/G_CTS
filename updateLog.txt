@@ -1,3 +1,10 @@
+v6.1.51-Ghost
+- WebUI 移除切换模式入口：删除调度页「切换模式」四档卡片、api.setMode、setMode 校验/撤销逻辑与点击分发；调校页删除「设为当前模式」按钮，仅保留四档参数编辑；首页当前模式改为只读显示并继续轮询刷新实时频率/系统允许上限。模式切换统一由 Scene 通过 /data/powercfg.sh 接管（保留 pedestal/auto/igoned/init 别名）。
+- cpuset 参数修正：SDM8G3 restricted/system_background 由 0-5 改为小核簇 0-1（原范围含 A720 大核）；SDM8G2 system_background 由 0-3 改为 0-2（原范围含 cpu3 大核）。
+- DEEP_RESEARCH 新增第 16/17 节：v6.1.51 实施记录 + 后续可添加功能与参数优化路线（配置合并、I/O 队列/VM/WALT/网络参数脚本、WebUI 图表、快照查看、telemetry 扩展、Rust 重写边界等）。
+- 文档/安装提示/module.prop 描述同步为「模式切换由 Scene 接管」。
+- update.json / module.prop 更新至 v6.1.51-Ghost（versionCode 20261092）。
+
 v6.1.50-Ghost
 - 明确「上限校验未通过」提示：WebUI 现在会显示具体簇与数值（如「小核 1.69>1.35 GHz」）；若因开启 LaunchBoost 导致瞬时超限，2 秒后自动再刷新一次首页上限。该提示本质是实际 scaling_max_freq 高于档位配置，v6.1.49 默认关闭 LaunchBoost 并重启后不应再出现；若仍出现请确认 [function] LaunchBoost=false 且 daemon 已重启。
 - Scene（星野 Scene N1 2026.11，com.omarea.vtools）兼容补充：powercfg.sh 增加 igoned（保持当前档位）别名；Scene 该版本会读取 /data/powercfg.json 的 state 文件并通过其根守护进程 scheduler-status 获取当前模式，WebUI 切档继续写入同一 config.txt；pedestal/auto 别名保持。

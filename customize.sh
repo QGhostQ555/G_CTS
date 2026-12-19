@@ -413,7 +413,7 @@ killall -9 MW_CpuSpeedController 2>/dev/null
 cur="$(cat "$SD/config.txt" 2>/dev/null)"
 case "$cur" in powersave|balance|performance|fast) ;; *) echo balance > "$SD/config.txt"; cur=balance ;; esac
 sh "$MODPATH/vtools/init_vtools.sh" "$MODPATH/module.prop"
-say "  当前模式   $(mode_cn "$cur")（可在 WebUI 或 Scene 中切换）"
+say "  当前模式   $(mode_cn "$cur")（由 Scene 接管切换，WebUI 仅显示与调校）"
 say "  接口部署   已写入 /data/powercfg.sh 与 /data/powercfg.json"
 say "  温控策略   厂商温控保持启用；不锁 CPU 最低频率、不改 GPU"
 

@@ -215,16 +215,6 @@ echo "SC|$(getprop debug.tracing.screen_state 2>/dev/null)|$(cut -d'|' -f1 ${SD}
     const r = await sh(`cd ${SD} && echo '${b64(text)}' | base64 -d > config.ini.tmp && [ -s config.ini.tmp ] && cp -f config.ini config.ini.last 2>/dev/null; mv -f config.ini.tmp config.ini && echo size=$(wc -c < config.ini)`);
     return r.errno === 0 && /size=\d+/.test(r.stdout);
   },
-  async setMode(m) {
-    const r = await sh(`sh /data/powercfg.sh '${m}'`);
-    const lines = (r.stdout || '').trim().split('\n').filter(Boolean);
-    const modeLine = lines.find(line => line.startsWith('MODE|'));
-    const fields = modeLine ? modeLine.split('|') : [];
-    return {
-      requested: r.errno === 0 && fields[1] === m && fields[2] === 'written',
-      error: r.stderr || (r.errno ? `powercfg.sh exit ${r.errno}` : ''),
-    };
-  },
   async readLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`tail -n 400 ${SD}/${f} 2>/dev/null`)).stdout; },
   async clearLog(src) { const f = src === 'service' ? 'service.log' : 'log.txt'; return (await sh(`: > ${SD}/${f}`)).errno === 0; },
   async backup() { const r = await sh(`n=config.ini.bak.$(date +%Y%m%d-%H%M%S); cp -f ${SD}/config.ini ${SD}/$n && echo $n`); return r.errno === 0 ? r.stdout.trim() : null; },
@@ -618,7 +608,7 @@ function fCores(s, k, label) {
 /* ───────── 首页 ───────── */
 function renderHome() {
   const p = $('#page-home');
-  if (!S.ready) { p.innerHTML = `<div class="skel" style="height:196px;border-radius:28px"></div><div class="mode-grid" style="margin-top:16px">${'<div class="skel" style="height:104px;border-radius:24px"></div>'.repeat(4)}</div>`; return; }
+  if (!S.ready) { p.innerHTML = `<div class="skel" style="height:196px;border-radius:28px"></div>`; return; }
   if (S.error) { p.innerHTML = `<div class="note err">${ic('warn')}<div class="grow"><b>${esc(S.error.t)}</b><div>${esc(S.error.d)}</div></div></div><button class="btn tonal press" data-act="reload">${ic('refresh')}重试</button>`; return; }
   const m = MID[S.mode] || MID.balance, soc = S.ini.get('meta', 'name'), pr = S.info.prop;
   p.innerHTML = `
@@ -628,10 +618,7 @@ function renderHome() {
     <div class="big">${ic(m.icon)}<div><div class="lbl">当前模式</div><div class="mname" data-hero-name>${m.name}</div></div></div>
   </section>
   ${S.live?.screen?.prev && MID[S.live.screen.prev] && S.mode === 'powersave' ? `<div class="note">${ic('leaf')}<div class="grow"><b>息屏自动省电中</b><div>已切到省电档，亮屏后将恢复「${esc(MID[S.live.screen.prev].name)}」。</div></div></div>` : ''}
-  <h2 class="sec">切换模式</h2>
-  <div class="mode-grid" role="radiogroup" aria-label="调度模式">${MODES.map(x => `
-    <button class="mode-card mode press" style="--mh:${x.hue}" role="radio" aria-checked="${x.id === S.mode}" data-mode="${x.id}" ${S.busy ? 'disabled' : ''}>
-      ${ic(x.icon)}${ic('check', 'ck')}<div class="n">${x.name}</div><div class="g">${x.tag}</div></button>`).join('')}</div>
+  <p class="hint" style="margin:2px 0 14px">模式切换由 Scene 接管（写入 /data/powercfg.sh）；本页仅显示当前模式与实时频率。</p>
   <h2 class="sec">实时频率</h2>
   <section class="card" id="live">${S.clusters.map((c, i) => `
     <div class="cl" data-cl="${i}"><div class="hd"><div class="nm">${c.name}<small>cpu${c.cpus}${c.arch ? ' · ' + c.arch : ''} · p${c.policy}</small></div><div class="cf"><span data-cur>–</span><u>GHz</u></div></div>
@@ -669,7 +656,7 @@ async function pollLive() {
   const L = parseLive(await api.live()); S.live = L;
   const run = !!L.pid; let again = false, modeChanged = false;
   if (run !== S.running) { S.running = run; again = true; }
-  if (L.mode && L.mode !== S.mode && !S.busy && MID[L.mode]) { S.mode = L.mode; S.edit = L.mode; again = true; modeChanged = true; }
+  if (L.mode && L.mode !== S.mode && MID[L.mode]) { S.mode = L.mode; S.edit = L.mode; again = true; modeChanged = true; }
   if (modeChanged) {
     if (S.page === 'tune') renderTune();
     if (S.page === 'set') refreshExtras().then(() => { if (S.page === 'set') renderSet(); });
@@ -677,66 +664,6 @@ async function pollLive() {
   if (again) { applyTheme(); paintConn(); if (S.page === 'home') renderHome(); else if (S.page === 'tune' && !modeChanged) renderTune(); }
   else if (S.page === 'home') tickPaint();
 }
-async function setMode(id) {
-  if (S.busy) return;
-  if (id === S.mode) { renderHome(); return; }
-  const prev = S.mode; S.busy = true; S.mode = id; S.edit = id; applyTheme(); renderHome();
-  let result;
-  try { result = await api.setMode(id); } catch (e) { result = { requested: false, error: String(e) }; }
-  S.busy = false;
-  if (!result.requested) {
-    S.mode = prev; S.edit = prev; applyTheme(); renderHome();
-    toast(`切换未写入：${result.error || '请确认模块已启用且接口可用'}`); return;
-  }
-  // 立刻按配置刷新模式上限（不等待 sysfs）
-  renderHome(); renderTune(); tickPaint();
-  const checks = [250, 450, 700, 1000, 1500];
-  let live = null;
-  let measured = [];
-  let violations = [];
-  const verify = async () => {
-    live = parseLive(await api.live());
-    measured = S.clusters.map(c => {
-      const expected = capOf(id, c), actual = live.pol[c.policy]?.max || 0;
-      return { name: c.name, expected, actual };
-    }).filter(x => x.expected > 0 && x.actual > 0);
-    violations = measured.filter(x => x.actual > x.expected);
-    return !!(live.pid && live.mode === id && measured.length && !violations.length);
-  };
-  let ok = false;
-  for (const delay of checks) {
-    await new Promise(resolve => setTimeout(resolve, delay));
-    if (await verify()) { ok = true; break; }
-  }
-  // 首次校验未对齐时（如瞬时频率覆盖/守护进程读取延迟）补写一次模式并复检
-  if (!ok) {
-    try { await api.setMode(id); } catch {}
-    await new Promise(resolve => setTimeout(resolve, 500));
-    await verify();
-  }
-  S.live = live;
-  S.running = !!live?.pid;
-  if (live?.mode && MID[live.mode]) S.mode = live.mode;
-  applyTheme(); if (S.page === 'home') renderHome(); else if (S.page === 'tune') renderTune();
-  if (S.page === 'home') tickPaint(); paintConn();
-  let cpuResult;
-  if (!S.running) cpuResult = '守护进程未运行';
-  else if (live.mode !== id) cpuResult = `档位未同步（当前 ${live.mode || '未知'}）`;
-  else if (!measured.length) cpuResult = '运行态频率上限不可读取';
-  else if (violations.length) {
-    const detail = violations.map(v => `${v.name} ${fmtG(v.actual)}>${fmtG(v.expected)}`).join('，');
-    cpuResult = `上限校验未通过 ${violations.length}/${measured.length}（${detail} GHz）`;
-    // 可能是瞬时升频（如开启 LaunchBoost 时），稍后再刷新一次首页上限标记
-    setTimeout(pollLive, 2000);
-  }
-  else {
-    const lower = measured.filter(x => x.actual < x.expected).length;
-    cpuResult = `上限校验通过 ${measured.length}/${measured.length}${lower ? `（${lower} 簇受更低系统上限约束）` : ''}`;
-  }
-  const commandWarning = result.error ? `；提示 ${result.error}` : '';
-  toast(`${MID[id].name}：模式已写入；${cpuResult}${commandWarning}`, { t: '撤销', fn: () => setMode(prev) });
-}
-
 /* ───────── 调校页 ───────── */
 function renderTune() {
   const p = $('#page-tune'); if (!S.ready || S.error) { p.innerHTML = ''; return; }
@@ -766,7 +693,7 @@ function modeTab() {
   const usum = `前台应用 ${g('UclampTopAppMin')}–${g('UclampTopAppMax')} · 前台 ${g('UclampForeGroundMin')}–${g('UclampForeGroundMax')} · 后台 ${g('UclampBackGroundMin')}–${g('UclampBackGroundMax')}`;
   const mins = S.clusters.filter(c => I.has(m, c.key + 'CoreMinFreq') && c.freqs.length).map((c, i) => fSlider({ s: m, k: c.key + 'CoreMinFreq', t: 'fq', c: S.clusters.indexOf(c), kind: 'Min', stops: [0, ...c.freqs], label: c.name + ' 频率下限' })).join('');
   return `<div class="mode-pick" role="tablist" aria-label="选择要调校的模式">${chips}</div>
-  ${m !== S.mode ? `<div class="mode-action"><button class="btn filled press" data-mode="${m}">${ic('check')}设为当前模式 · ${MID[m].name}</button></div>` : ''}
+  <p class="hint" style="margin:2px 0 12px">当前生效档位由 Scene 切换；此处仅编辑所选档位的参数，保存后由守护进程应用。</p>
   ${card('freq', '频率上限', sum + ' GHz', (m === 'fast' ? '<p class="hint">极速档安装时按设备可读取的最高频点自动校准；信息不可读时保留配置值。</p>' : '') + freq)}
   ${card('gov', '调速器与响应', gv, gov)}
   ${card('uclamp', '负载约束 (uclamp)', usum,
@@ -965,7 +892,7 @@ function renderSet() {
     <div class="kv"><span>处理器</span><span>${esc(S.ini.get('meta', 'name'))}${S.profile ? ' · ' + S.profile : ''}</span></div>
     <div class="kv"><span>内核</span><span>${esc(S.info.prop.kern || '')}</span></div>
     <div class="kv"><span>作者</span><span>Ghost（基于 MoWei 二改）</span></div>
-    <p class="hint" style="margin:8px 0 0">本模块不再内置控制端 App。可在 Scene 中直接切换模式（通过 /data/powercfg.sh 联动），也可使用本页面。</p></section>`;
+    <p class="hint" style="margin:8px 0 0">本模块不内置模式切换入口；模式由 Scene 等外部工具通过 /data/powercfg.sh 接管，本页面用于查看状态与调校参数。</p></section>`;
 }
 /* ───────── 导航与分发 ───────── */
 const NAV = [['home', '调度', 'cpu'], ['tune', '调校', 'tune'], ['log', '日志', 'doc'], ['set', '设置', 'gear']];
@@ -1058,10 +985,9 @@ async function doAct(a, el) {
   }
 }
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-nav],[data-mode],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
+  const t = e.target.closest('[data-nav],[data-acc],[data-tab],[data-edit],[data-act],[data-lv],[data-logsrc],[data-theme],[data-seed],[data-pref],[data-t="sw"],[data-t="core"],[data-t="pick"],[data-t="sliderpick"],[data-t="numpick"]');
   if (!t) return; const d = t.dataset;
   if (d.nav) showPage(d.nav);
-  else if (d.mode) setMode(d.mode);
   else if (d.acc) { S.open[d.acc] = !S.open[d.acc]; const c = t.closest('.card'); c.classList.toggle('open', S.open[d.acc]); t.setAttribute('aria-expanded', S.open[d.acc]); }
   else if (d.tab) { S.tab = d.tab; renderTune(); }
   else if (d.edit) { S.edit = d.edit; renderTune(); }

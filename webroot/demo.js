@@ -29,7 +29,6 @@ window.__demoApi = {
     return ini;
   },
   async writeConfig(t) { await wait(300); ini = t; return true; },
-  async setMode(m) { await wait(200); mode = m; log += `\n[${new Date().toISOString().slice(0, 19).replace('T', ' ')}] INFO: 模式切换 → ${m}`; return { requested: true }; },
   async readLog(src) { return src === 'service' ? serviceLog : log; }, async clearLog(src) { if (src === 'service') serviceLog = ''; else log = ''; return true; },
   async backup() { const n = 'config.ini.bak.20261029-120000'; baks.unshift(n); return n; },
   async backups() { return ['config.ini.last', ...baks]; },

@@ -18,11 +18,11 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏；屏幕状态防抖 2 秒；开关 `$SD/screen_aware.conf`（默认开启） |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
-| WebUI | 调度（模式卡片、实时频率/上限、电量温度）、调校（模式参数/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能） |
-| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，WebUI/脚本切档会同步写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance`、`igoned`（保持当前档位）别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
+| WebUI | 调度（当前模式只读显示、实时频率/上限、电量温度）、调校（四档参数编辑/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、守护进程重启、附加功能）；模式切换由 Scene 接管 |
+| Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，切档统一写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance`、`igoned`（保持当前档位）别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 2 个监听（屏幕感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
-| 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度、前台 uclamp 与帧率到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
+| 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度与前台 uclamp 到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
 | KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 Release 最新 `update.json` 资产（`releases/latest/download/update.json`）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
 | 只读 A/B 采样器 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
@@ -45,7 +45,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 3. 安装器检查真实 CPUFreq policy、CPU 核心映射、OPP 和 governor；频率目标会按设备频点校准。
 4. 安装器探测块设备队列和 CPUIdle；不具备应用条件的设置会被关闭或标记为不可用。
 5. 重启后 `service.sh` 等待 Android 用户存储可用，部署 Scene 接口；在守护进程首次应用配置前保存接管前原始状态快照（`vtools/snapshot.sh`），随后看护守护进程并运行屏幕状态感知（`vtools/screen_aware.sh`）；守护进程异常退出时先还原原始状态，再回退到 balance 并按退避间隔自动重试。
-6. 用户从 WebUI 或 Scene 选择四档之一；守护进程读取配置并应用其支持的 CPU/系统参数。息屏时屏幕状态感知会自动切到 powersave 并记录原档位，亮屏后恢复（见下文「屏幕状态感知与原始状态还原」）。
+6. 用户通过 Scene（或直接执行 `/data/powercfg.sh <mode>`）选择四档之一；守护进程读取配置并应用其支持的 CPU/系统参数。息屏时屏幕状态感知会自动切到 powersave 并记录原档位，亮屏后恢复（见下文「屏幕状态感知与原始状态还原」）。
 
 请在更新前备份现有配置。不要同时运行多个会改写相同 CPUFreq、cpuset 或 I/O 节点的调度工具，除非明确了解冲突关系。
 
@@ -77,19 +77,17 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 
 | 页面 | 内容 |
 |---|---|
-| 调度 | SoC/设备信息、当前模式、四档卡片、各 policy 实时频率与系统允许上限（不再显示模式上限），以及设备能提供的电池和温度信息。 |
+| 调度 | SoC/设备信息、当前模式（只读，随 Scene 切档自动刷新）、各 policy 实时频率与系统允许上限，以及设备能提供的电池和温度信息。 |
 | 调校 | 分为“模式参数”和“全局功能”。模式参数针对选中的档位；全局功能配置跨档位设置。 |
 | 日志 | 查看守护进程日志，提供页面上显示的日志操作。 |
 | 设置 | 外观、配置备份/恢复、恢复默认值、守护进程重启、附加功能开关（屏幕状态感知/数据采样）与关于信息。 |
 
-### 模式选择
+### 模式显示与调校
 
-- 点击非当前档位后，界面立即更新选择态，并调用 `/data/powercfg.sh <mode>` 写入模式状态。
-- WebUI 随后轮询守护进程和 CPUFreq policy 上限，报告模式同步及上限校验结果。**模式文件写入成功不等于每项参数都已生效。**
-- 再次点击当前档位不重复切换，只重新绘制当前选中卡片；触摸/悬停时仍保持对应主题色。
-- 通知中的“撤销”会请求切回操作前的档位。
-- 仅支持 `powersave`、`balance`、`performance`、`fast`。`standby` 不受支持。
-- **调校页模式选择**：四档为 4 列等宽网格（图标 + 名称，右上角圆点标记当前生效档位，选中档位高亮）；当正在调校的档位不是当前档位时，下方出现整行「设为当前模式 · XX」按钮（对勾图标、44px 高、22px 圆角）。
+- WebUI **不再提供切换当前模式的入口**；当前模式由 Scene 通过 `/data/powercfg.sh <mode>` 接管，WebUI 每 5 秒轮询 `config.txt` 与 sysfs，自动刷新「当前模式」和「系统允许上限」。
+- 支持的模式：`powersave`、`balance`、`performance`、`fast`；Scene 兼容别名 `pedestal → performance`、`auto → balance`、`igoned`（保持当前档位）、`init`。
+- **调校页**：四档为 4 列等宽网格（图标 + 名称，右上角圆点标记当前生效档位），用于选择要编辑参数的档位；不再有「设为当前模式」按钮，编辑保存后由守护进程应用到该档配置。
+- 模式切换后可在首页「实时频率」查看当前频率与系统允许上限；若上限与所选档位不一致，请查看服务日志确认守护进程是否运行、配置是否被外部工具覆盖。
 
 ### 参数编辑和保存
 
@@ -113,7 +111,7 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | `*CoreMinFreq` | CPU policy 频率下限，单位 kHz；`0` 表示不设置下限。默认配置不锁最低频。 |
 | `UclampTopAppMin/Max`、`UclampForeGroundMin/Max`、`UclampBackGroundMin/Max` | 前台应用、前台组、后台组的 utilization clamp 边界，配置使用 0–100 数值。`UclampTopApplatency_sensitive` 是前台延迟敏感标志（0/1），具体支持由内核决定。 |
 | `[ParamSchedPath]` 与 `ParamSched1`–`ParamSched12` | `ParamSchedPathN` 把编号参数映射到 governor 参数名；对应模式里的 `ParamSchedN` 是写入值。节点必须由当前 policy/governor 导出。`up_rate_limit_us`、`down_rate_limit_us` 的单位为 µs。 |
-| `[Cpuset]` | `top_app`、`foreground`、`restricted`、`system_background`、`background` 的 CPU 列表，使用 Linux cpulist 格式，如 `0-3,6`。v6.1.38 起按簇拓扑生成：`foreground` 3 簇及以上为 0-6（4+4 双簇为 0-7）；`restricted`/`system_background` 为小核簇（0-3 或 0-5，8G2 为 0-2/0-3，8G3 为 0-5/0-5）；`background` 为 0-2（8G3 为 0-1）。受设备实际 CPU 数和系统 cpuset 限制。 |
+| `[Cpuset]` | `top_app`、`foreground`、`restricted`、`system_background`、`background` 的 CPU 列表，使用 Linux cpulist 格式，如 `0-3,6`。v6.1.38 起按簇拓扑生成：`foreground` 3 簇及以上为 0-6（4+4 双簇为 0-7）；`restricted`/`system_background` 为小核簇（4+3+1/4+4 为 0-3，6 小核为 0-5，8G2 为 0-2/0-2，8G3 为 0-1/0-1）；`background` 为 0-2（8G3 为 0-1）。受设备实际 CPU 数和系统 cpuset 限制。 |
 | `[IO_Settings] Scheduler` | 对块设备队列选择 I/O scheduler。v6.1.38 起模板为 `none`（UFS + blk-mq 低开销），安装时按 `none > noop > mq-deadline > kyber > bfq > deadline > cfq` 选各队列共同支持的第一项。 |
 | `[IO_Settings] IO_optimization` | 守护进程的 I/O 队列调优开关。要求所有目标队列的 `iostats`、`nomerges` 节点及 scheduler 检查具备支持条件。 |
 | `[CpuIdle] current_governor` | 请求的 CPUIdle governor（骁龙 `qcom-cpu-lpm`、联发科 `menu`）。安装器按 `配置值 → qcom-cpu-lpm → menu → teo` 回退，选中可用项并回写配置；全部不可用才关闭开关。 |

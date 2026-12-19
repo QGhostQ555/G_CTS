@@ -1,4 +1,4 @@
-**v6.1.50-Ghost**
-- WebUI「上限校验未通过」现在显示具体簇与实际/期望频率（如 小核 1.69>1.35 GHz），并在 2 秒后自动刷新首页上限
-- 若切到省电仍提示上限超限：确认已安装 v6.1.49+ 并重启，且 config.ini 中 [function] LaunchBoost = false（旧版 LaunchBoost 会在切档瞬间把上限 ×1.25）
-- Scene（星野 N1 2026.11）兼容：powercfg.sh 新增 igoned（保持当前档位）别名；继续通过 config.txt 同步当前模式
+**v6.1.51-Ghost**
+- WebUI 移除切换模式：调度页不再显示四档切换卡片，调校页不再有「设为当前模式」按钮；当前模式只读显示并自动刷新，模式切换由 Scene 接管（/data/powercfg.sh）
+- 参数修正：SDM8G3 restricted/system_background 改为小核簇 0-1；SDM8G2 system_background 改为 0-2
+- DEEP_RESEARCH 新增后续功能与参数优化路线（配置合并、I/O/VM/WALT/网络脚本、WebUI 图表、快照查看、telemetry 扩展等）

@@ -1,3 +1,9 @@
+v6.4.3-Ghost
+- 修复模式切换日志出现「balance → powersave 同秒连续两次」：powercfg.sh 写入 config.txt 改为临时文件 + mv 原子替换（避免读取方在 truncate 与写入之间读到空文件）；Rust 守护进程读取模式时遇到空/非法内容会短暂重试，仍非法则保持当前模式，不再回退为 balance 造成误切档（新增 read_mode_opt 单测）。
+- 修复 /dev/cpuset/foreground/cpus 写入 EBUSY 反复 WARNING 并污染 daemon.status last_error：cpuset 节点写入把 EBUSY 视为内核限制（存在子 cpuset 占用该 CPU）静默跳过，每个节点/值只记一次 INFO；节点当前值已等于目标值时不再重复写入；apply_mode 开始时清空 last_error。
+- Rust 守护进程版本 0.2.1（5 个单元测试通过）；已用假 sysroot 验证省电/均衡切换与截断写入不再产生多余切档日志。
+- update.json / module.prop 更新至 v6.4.3-Ghost（versionCode 20261100）。
+
 v6.4.2-Ghost
 - 修复 WebUI「配置校验与差异」对旧版迁移键的误报：DisableQcomGpu / AdjQcomBus_dcvs 为安装器保留并固定为 false 的兼容键，不再提示「旧版 GPU 键（应移除）」；仅当值为 true/1/on 时才提示「旧版 GPU 开关未关闭」。
 - update.json / module.prop 更新至 v6.4.2-Ghost（versionCode 20261099）。

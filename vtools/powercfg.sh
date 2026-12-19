@@ -4,6 +4,23 @@ SD=/sdcard/Android/MW_CpuSpeedController
 MOD=/data/adb/modules/MW_CpuTurboScheduler
 DESC="$MOD/vtools/desc.sh"
 
+# 原子写入：先写同目录临时文件再 mv 覆盖，避免读取方（守护进程/屏幕感知/Scene）
+# 在 truncate 与写入之间读到空文件，导致误判为 balance 而重复切档。
+write_mode_file() {
+  f="$1"; v="$2"
+  tmp="$f.tmp.$$"
+  if ! printf '%s\n' "$v" > "$tmp" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    return 1
+  fi
+  chmod 0644 "$tmp" 2>/dev/null || :
+  if ! mv -f "$tmp" "$f" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null
+    return 1
+  fi
+  return 0
+}
+
 write_mode() {
   mkdir -p "$SD"
   requested=$1
@@ -13,9 +30,9 @@ write_mode() {
     *) previous=balance ;;
   esac
 
-  if ! printf '%s\n' "$requested" > "$SD/config.txt"; then
+  if ! write_mode_file "$SD/config.txt" "$requested"; then
     echo "无法写入当前模式文件：$SD/config.txt" >&2
-    if printf '%s\n' "$previous" > "$SD/config.txt" 2>/dev/null &&
+    if write_mode_file "$SD/config.txt" "$previous" &&
         [ "$(cat "$SD/config.txt" 2>/dev/null)" = "$previous" ]; then
       printf 'MODE|%s|rolled_back|%s\n' "$requested" "$previous"
     else
@@ -24,11 +41,9 @@ write_mode() {
     fi
     return 1
   fi
-  touch "$SD/config.txt" 2>/dev/null || :
-  chmod 0644 "$SD/config.txt" 2>/dev/null || :
   if [ "$(cat "$SD/config.txt" 2>/dev/null)" != "$requested" ]; then
     echo "当前模式写入后校验失败，尝试恢复原档位 $previous" >&2
-    if printf '%s\n' "$previous" > "$SD/config.txt" 2>/dev/null &&
+    if write_mode_file "$SD/config.txt" "$previous" &&
         [ "$(cat "$SD/config.txt" 2>/dev/null)" = "$previous" ]; then
       printf 'MODE|%s|rolled_back|%s\n' "$requested" "$previous"
     else

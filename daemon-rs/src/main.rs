@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const DEFAULT_SD: &str = "/sdcard/Android/MW_CpuSpeedController";
-const VERSION: &str = "0.2.0";
+const VERSION: &str = "0.2.1";
 const MODES: [&str; 4] = ["powersave", "balance", "performance", "fast"];
 const CLUSTERS: [(&str, &str); 4] = [
     ("Small", "SmallCorePath"), ("Medium", "MediumCorePath"),
@@ -90,7 +90,7 @@ fn detect_tz_offset() -> i64 {
 }
 fn local_time_string(offset: i64) -> String {
     unsafe {
-        let mut t = libc::time(std::ptr::null_mut()) + offset;
+        let t = libc::time(std::ptr::null_mut()) + offset;
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::gmtime_r(&t, &mut tm).is_null() { return format!("{}", t); }
         format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
@@ -144,6 +144,7 @@ struct Daemon {
     warnings: Vec<String>, last_apply: u64, last_error: String, boost: Option<BoostState>,
     top_app_last: String, last_boost: Option<Instant>, input_fds: Vec<OwnedFd>,
     backlight: Option<String>, backlight_last: i64, proc_fd: Option<OwnedFd>, affinity_names: Vec<String>,
+    soft_skipped: HashSet<String>,
 }
 
 impl Daemon {
@@ -159,9 +160,16 @@ impl Daemon {
         unsafe { libc::close(fd); }
         match err { Some(e) => Err(e), None => Ok(()) }
     }
-    fn write_node(&mut self, abs: &str, val: &str) -> bool {
+    fn write_node(&mut self, abs: &str, val: &str) -> bool { self.write_node_ex(abs, val, false) }
+    /// soft_busy=true 时把 EBUSY 视为内核限制并静默跳过（只记一次 INFO），不计入 last_error/告警；
+    /// 典型场景：cpuset 父组存在子 cpuset 占用某个 CPU，写父组 cpus 时内核返回 EBUSY。
+    fn write_node_ex(&mut self, abs: &str, val: &str, soft_busy: bool) -> bool {
         let path = self.p(abs);
         if !Path::new(&path).exists() { self.logger.debug(&format!("节点不存在，跳过 {} = {}", abs, val)); return false; }
+        // 当前值已等于目标值则无需重复写入
+        if let Ok(cur) = fs::read_to_string(&path) {
+            if cur.trim() == val.trim() { self.logger.debug(&format!("{} 已是 {}，跳过写入", abs, val)); return true; }
+        }
         match Self::raw_write(&path, val.as_bytes()) {
             Ok(()) => { self.logger.debug(&format!("写入 {} = {} 成功", abs, val)); true }
             Err(e) => {
@@ -174,6 +182,15 @@ impl Daemon {
                             if retry.is_ok() { self.logger.debug(&format!("写入 {} = {} 成功（chmod 回退）", abs, val)); return true; }
                         }
                     }
+                }
+                if soft_busy && e.raw_os_error() == Some(libc::EBUSY) {
+                    let key = format!("{}={}", abs, val);
+                    if self.soft_skipped.insert(key) {
+                        self.logger.info(&format!("跳过 {} = {}：内核返回 EBUSY（通常为子 cpuset 占用该 CPU），不影响频率与调度", abs, val));
+                    } else {
+                        self.logger.debug(&format!("跳过 {} = {}：EBUSY", abs, val));
+                    }
+                    return false;
                 }
                 let msg = format!("写入失败 {} = {}: {}（errno={:?}）", abs, val, e, e.raw_os_error());
                 self.logger.warn(&msg);
@@ -270,6 +287,7 @@ impl Daemon {
 
     fn apply_mode(&mut self, mode: &str) {
         if !MODES.contains(&mode) { return; }
+        self.last_error.clear();
         let clusters = self.clusters();
         let governor = self.ini.get_or(mode, "scaling_governor", "");
         let mut applied = 0;
@@ -331,7 +349,10 @@ impl Daemon {
     fn apply_cpuset(&mut self) {
         if !self.ini.get_bool("function", "cpuset", true) { return; }
         for (key, dir) in [("top_app", "top-app"), ("foreground", "foreground"), ("background", "background"), ("system_background", "system-background"), ("restricted", "restricted")] {
-            if let Some(v) = self.ini.get("Cpuset", key) { let v = v.trim().to_string(); if !v.is_empty() { self.write_node(&format!("/dev/cpuset/{}/cpus", dir), &v); } }
+            if let Some(v) = self.ini.get("Cpuset", key) {
+                let v = v.trim().to_string();
+                if !v.is_empty() { self.write_node_ex(&format!("/dev/cpuset/{}/cpus", dir), &v, true); }
+            }
         }
         self.logger.debug("CpuSet 调整完毕");
     }
@@ -579,10 +600,20 @@ impl Daemon {
     }
 }
 
-fn read_mode(sd: &str) -> String {
-    fs::read_to_string(format!("{}/config.txt", sd)).map(|s| s.trim().to_string()).ok()
-        .filter(|m| MODES.contains(&m.as_str())).unwrap_or_else(|| "balance".to_string())
+/// 读取当前模式。config.txt 可能正处于写入（被截断）瞬间，读到空/非法内容时短暂重试；
+/// 仍非法则返回 None，由调用方保持当前模式，避免误把瞬时状态当成 balance 而重复切档。
+fn read_mode_opt(sd: &str) -> Option<String> {
+    let path = format!("{}/config.txt", sd);
+    for attempt in 0..6 {
+        if let Ok(s) = fs::read_to_string(&path) {
+            let m = s.trim();
+            if MODES.contains(&m) { return Some(m.to_string()); }
+        }
+        if attempt < 5 { std::thread::sleep(Duration::from_millis(20)); }
+    }
+    None
 }
+fn read_mode(sd: &str) -> String { read_mode_opt(sd).unwrap_or_else(|| "balance".to_string()) }
 fn read_ini(sd: &str) -> Option<Ini> { fs::read_to_string(format!("{}/config.ini", sd)).ok().map(|t| Ini::parse(&t)) }
 fn file_sig(path: &str) -> (u128, u64) {
     match fs::metadata(path) {
@@ -684,6 +715,7 @@ fn print_check(sd: &str, sysroot: &str) {
         logger: Logger { path: "/dev/null".to_string(), level: Level::Error, tz_offset: 0 }, schema, warnings: Vec::new(),
         last_apply: 0, last_error: String::new(), boost: None, top_app_last: String::new(), last_boost: None,
         input_fds: Vec::new(), backlight: None, backlight_last: 0, proc_fd: None, affinity_names: Vec::new(),
+        soft_skipped: HashSet::new(),
     };
     let warnings = d.validate_config();
     d.warnings = warnings.clone();
@@ -730,6 +762,7 @@ fn main() {
         sd: sd.clone(), sysroot, ini, mode: mode.clone(), logger, schema, warnings: Vec::new(), last_apply: 0,
         last_error: String::new(), boost: None, top_app_last: String::new(), last_boost: None,
         input_fds, backlight, backlight_last, proc_fd, affinity_names: Vec::new(),
+        soft_skipped: HashSet::new(),
     };
     d.warnings = d.validate_config();
     for w in d.warnings.clone() { d.logger.warn(&format!("配置校验: {}", w)); }
@@ -760,10 +793,11 @@ fn main() {
             }
         }
         if mode_changed || reload_mode {
-            let new_mode = read_mode(&sd);
-            if new_mode != d.mode || reload_mode {
-                if new_mode != d.mode { d.boost = None; d.mode = new_mode.clone(); }
-                d.apply_mode(&new_mode);
+            if let Some(new_mode) = read_mode_opt(&sd) {
+                if new_mode != d.mode || reload_mode {
+                    if new_mode != d.mode { d.boost = None; d.mode = new_mode.clone(); }
+                    d.apply_mode(&new_mode);
+                }
             }
         }
         if last_poll.elapsed() >= Duration::from_secs(1) {
@@ -782,8 +816,9 @@ fn main() {
                 }
             }
             if m {
-                let new_mode = read_mode(&sd);
-                if new_mode != d.mode { d.boost = None; d.mode = new_mode.clone(); d.apply_mode(&new_mode); }
+                if let Some(new_mode) = read_mode_opt(&sd) {
+                    if new_mode != d.mode { d.boost = None; d.mode = new_mode.clone(); d.apply_mode(&new_mode); }
+                }
             }
         }
         d.poll_boost();
@@ -818,5 +853,18 @@ mod tests {
     #[test]
     fn json_escape_works() {
         assert_eq!(json_escape("a\"b\\c"), "a\\\"b\\\\c");
+    }
+    #[test]
+    fn read_mode_rejects_invalid_and_accepts_valid() {
+        let dir = std::env::temp_dir().join(format!("gcts_mode_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let sd = dir.to_string_lossy().to_string();
+        fs::write(format!("{}/config.txt", sd), "").unwrap();
+        assert_eq!(read_mode_opt(&sd), None);
+        fs::write(format!("{}/config.txt", sd), "bogus\n").unwrap();
+        assert_eq!(read_mode_opt(&sd), None);
+        fs::write(format!("{}/config.txt", sd), "powersave\n").unwrap();
+        assert_eq!(read_mode_opt(&sd).as_deref(), Some("powersave"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

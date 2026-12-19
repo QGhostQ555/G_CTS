@@ -34,7 +34,7 @@ window.__demoApi = {
   async backups() { return ['config.ini.last', ...baks]; },
   async restore() { await wait(200); return true; }, async restoreDefault() { ini = INI0; return true; },
   async restart() { await wait(500); running = true; return { running: true, error: '' }; },
-  async extras() { return `SA|${screenOn ? 1 : 0}|1|on|\nSNAP|1|24|${Math.floor(t0 / 1000)}|demo-boot\nST|1|balance|${Math.floor(t0/1000)}\nPC|1|${mode}|1\nTM|${tmOn ? 1 : 0}|1|12|2048|${new Date(t0).toISOString().slice(0,19)}`; },
+  async extras() { return `SA|${screenOn ? 1 : 0}|1|on|\nSNAP|1|24|${Math.floor(t0 / 1000)}|demo-boot\nST|1|balance|${Math.floor(t0/1000)}\nPC|1|${mode}|1\nDI|prebuilt|1\nTM|${tmOn ? 1 : 0}|1|12|2048|${new Date(t0).toISOString().slice(0,19)}`; },
   async telemetryCsv() {
     const rows = ['time,epoch,mode,capacity,battery_temp,status,p0,p1,p2,p3,p4,p5,p6,p7,top_uclamp_min,top_uclamp_max'];
     for (let i = 12; i >= 0; i--) {
@@ -50,6 +50,7 @@ window.__demoApi = {
   async snapshotRestore() { return { ok: true, out: 'snapshot: 原始状态还原完成 ok=24 skip=0 warn=0 fail=0' }; },
   async diag() { return '/sdcard/Android/MW_CpuSpeedController/diag-demo.tar.gz'; },
   async setSysTune() { return true; },
+  async setDaemonImpl() { return true; },
   async setScreenAware(on) { screenOn = !!on; return true; },
   async setTelemetry(on) { tmOn = !!on; return true; }
 };

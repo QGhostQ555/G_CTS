@@ -232,6 +232,7 @@ echo "SC|$(getprop debug.tracing.screen_state 2>/dev/null)|$(cut -d'|' -f1 ${SD}
   },
   async extras() {
     const r = await sh(`SD=${SD}
+MOD=${MOD}
 EN=1
 if [ -r "$SD/screen_aware.conf" ]; then
   V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/screen_aware.conf" | tr -d ' "\\r' | head -n1)
@@ -261,6 +262,11 @@ PC=0
 PE=0
 [ -x /data/powercfg.sh ] && PE=1
 echo "PC|$PC|$(cat "$SD/config.txt" 2>/dev/null | tr -d '\\r\\n ')|$PE"
+DI=$(tr -d '\\r\\n ' < "$SD/daemon.impl" 2>/dev/null)
+[ "$DI" = "rust" ] || DI=prebuilt
+RA=0
+[ -x "$MOD/rust/MW_CpuSpeedController" ] && RA=1
+echo "DI|$DI|$RA"
 TM=1
 if [ -r "$SD/telemetry.conf" ]; then
   V=$(sed -n 's/^[[:space:]]*enabled[[:space:]]*=[[:space:]]*//p' "$SD/telemetry.conf" | tr -d ' "\\r' | head -n1)
@@ -309,6 +315,11 @@ tail -n 300 "$SD/log.txt" > "$out/daemon.log" 2>/dev/null
 } > "$out/sysfs.txt" 2>&1
 if tar -czf "$out.tar.gz" -C "$SD" "$(basename "$out")" 2>/dev/null; then rm -rf "$out"; echo "$out.tar.gz"; else echo "$out"; fi`, 20000);
     return (r.stdout || '').trim().split('\n').pop() || '';
+  },
+  async setDaemonImpl(impl) {
+    const v = impl === 'rust' ? 'rust' : 'prebuilt';
+    const r = await sh(`mkdir -p ${SD} && printf '%s\\n' '${v}' > ${SD}/daemon.impl`);
+    return r.errno === 0;
   },
   async setSysTune(on) {
     const v = on ? 'true' : 'false';
@@ -485,7 +496,7 @@ function parseLive(t) {
 function parseExtras(t) {
   const o = { screenEnabled: true, watcherAlive: false, state: '', prev: '', inCall: false, snapExists: false, snapCount: 0, snapAt: '', snapBoot: '',
     tmEnabled: true, tmAlive: false, tmCount: 0, tmSize: 0, tmLast: '',
-    sysTuneEnabled: true, sysTuneLast: '', sceneReady: false, sceneMode: '', sceneEntry: false };
+    sysTuneEnabled: true, sysTuneLast: '', sceneReady: false, sceneMode: '', sceneEntry: false, daemonImpl: 'prebuilt', rustAvail: false };
   String(t || '').split('\n').forEach(ln => {
     const f = ln.replace(/\r/g, '').split('|');
     if (f[0] === 'SA') {
@@ -512,6 +523,9 @@ function parseExtras(t) {
       o.sceneReady = f[1] === '1';
       o.sceneMode = (f[2] || '').trim();
       o.sceneEntry = f[3] === '1';
+    } else if (f[0] === 'DI') {
+      o.daemonImpl = (f[1] || '').trim() === 'rust' ? 'rust' : 'prebuilt';
+      o.rustAvail = f[2] === '1';
     }
   });
   return o;
@@ -934,6 +948,8 @@ function renderSet() {
     if (ex.tmLast) tmBits.push('最近 ' + ex.tmLast.slice(0, 19).replace('T', ' '));
   }
   const tmSub = `每 60 秒记录档位/频率/电量/温度到 telemetry/status.csv${tmBits.length ? ' · ' + tmBits.join(' · ') : ''}；开关约 10 秒内生效`;
+  const diRust = ex ? ex.daemonImpl === 'rust' : false;
+  const diSub = `当前：${diRust ? 'Rust 守护进程' : '预编译守护进程'}${ex && !ex.rustAvail ? ' · 未找到 rust/MW_CpuSpeedController' : ' · Rust 版本可用'}；切换后自动重启守护进程（Rust 为实验实现，可随时切回）`;
   const stOn = ex ? ex.sysTuneEnabled : true;
   const stSub = `补全守护进程无法写入的节点：I/O 队列、VM 内存（按 RAM 分档）、WALT、网络、CPUIdle${ex && ex.sysTuneLast ? ' · 上次 ' + ex.sysTuneLast.replace('|', ' @ ') : ''}；修改后下次切档/开机生效`;
   const sceneSub = ex
@@ -949,6 +965,7 @@ function renderSet() {
     <div class="swatches">${HUES.map(([h, n]) => `<button class="sw-dot ${!prefs.seedMode && prefs.seed === h ? 'on' : ''}" style="--sh:${h}" data-seed="${h}" aria-label="${n}" ${prefs.seedMode ? 'disabled' : ''}>${ic('check')}</button>`).join('')}</div></section>
   <h2 class="sec">配置</h2>
   <section class="card" style="padding-top:4px;padding-bottom:4px">
+    <div class="item"><div class="grow"><div class="t">Rust 守护进程（实验）</div><div class="s">${esc(diSub)}</div></div><button class="switch" role="switch" aria-checked="${diRust}" data-act="toggleimpl" aria-label="Rust 守护进程" ${ex && !ex.rustAvail ? 'disabled' : ''}></button></div>
     <button class="item press" data-act="backup">${ic('down')}<div class="grow"><div class="t">备份当前配置</div><div class="s">保存一份带时间戳的副本</div></div></button>
     <button class="item press" data-act="restore">${ic('history')}<div class="grow"><div class="t">从备份恢复</div><div class="s">选择备份或上次保存前的版本</div></div></button>
     <button class="item press" data-act="restoreDefault">${ic('undo')}<div class="grow"><div class="t">恢复出厂配置</div><div class="s">还原为模块为本机生成的默认档位</div></div></button>
@@ -1177,6 +1194,17 @@ async function doAct(a, el) {
     case 'diag': {
       const p = await api.diag();
       return toast(p ? '诊断包已导出：' + p : '导出失败（请检查存储空间/权限）');
+    }
+    case 'toggleimpl': {
+      const cur = S.extras ? S.extras.daemonImpl : 'prebuilt';
+      const next = cur === 'rust' ? 'prebuilt' : 'rust';
+      if (next === 'rust' && !(S.extras && S.extras.rustAvail)) return toast('未找到 rust/MW_CpuSpeedController，请先更新模块包');
+      const ok = await api.setDaemonImpl(next);
+      if (!ok) return toast('写入 daemon.impl 失败');
+      const result = await api.restart();
+      S.running = result.running;
+      await refreshExtras(); rerenderAll();
+      return toast(`已切换为${next === 'rust' ? ' Rust ' : '预编译'}守护进程${result.running ? '' : '（重启失败，请查看服务日志）'}`);
     }
     case 'togglesys': {
       const next = !(S.extras ? S.extras.sysTuneEnabled : true);

@@ -417,3 +417,18 @@
 | 屏幕状态感知增强 | `off_delay_sec=3` 息屏延迟（防误触/瞬时息屏）；`skip_when_charging`、`skip_media`（`dumpsys audio` 的 `state:started`）、`skip_navigation`（常见导航前台包名）默认开启 |
 | uclamp / AffintySetter | 31 个配置 `[powersave] UclampTopAppMax` 90→80；`SDM8G3` 的 `AffintySetter` 设为 `false`（8G3 小核仅 cpu0-1，守护进程固定绑 0-2 会含一个大核） |
 | 未实施 | 守护进程 Rust 重写（需独立工程、交叉编译与真机验证；现有脚本层已补齐可脚本化节点） |
+
+---
+
+## 19. v6.2.0 实施记录：Rust 守护进程（Phase 1 + Phase 2）
+
+| 项目 | 实施内容 |
+|---|---|
+| 源码 | 新增 `daemon-rs/`（Rust 2021，依赖仅 `libc`）：INI 解析、inotify + mtime 轮询兜底、事件循环、日志 `log.txt`（与 WebUI 解析格式一致） |
+| Phase 1 | 四档 cpufreq min/max/governor、uclamp（top-app/foreground/background + latency_sensitive）、`ParamSched1..12`、`ufsClkGate`、`NetWorkOpt`、`EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`CpuIdleScaling_Governor` |
+| Phase 2 | `AffintySetter`（按实际小核簇 `related_cpus` 绑核，8G3 不再绑到含大核的 0-2）、`LaunchBoost` 单线程定时器状态机（含 `FreqMulti`/`BoostRateMs`/`UclampTopAppBoostMin`/`cpuctlUclampBoostMax`，切换模式取消旧 Boost）、`CoreAllocation` 可推断部分（boost uclamp.max）；`sparePlan`/`cpusetCore` 语义未文档化暂不生效 |
+| 相对 CHIRI 的增强 | `sched_migration_cost_ns=500000` + debugfs 回退、I/O scheduler 写所有支持队列、CPUIdle governor 可用性校验、AffintySetter 小核簇自适应 |
+| 构建 | Docker `rust:1-bookworm` + `aarch64-unknown-linux-musl` + `rust-lld`，静态链接，strip 后约 408 KB，产物 `rust/MW_CpuSpeedController`（进程名与预编译版一致，`pidof`/`killall` 兼容） |
+| 集成 | `service.sh`/`restart.sh` 读取 `$SD/daemon.impl`（`rust`/`prebuilt`）选择二进制，缺失自动回退；`desc.sh` 描述显示「运行中（Rust）」；WebUI 设置页「配置」卡片新增 Material 开关「Rust 守护进程（实验）」，切换后自动重启；demo 同步 |
+| 测试 | 宿主机（容器）假 sysroot 集成测试：启动应用 balance、切 powersave 验证 caps/governor/ParamSched/uclamp、配置重载、LaunchBoost 升频 ×1.25 与 1s 后恢复、模式切换取消 Boost |
+| 未覆盖 | 预编译二进制中未文档化的厂商硬编码节点（kgsl/game_opt/migt 等）不在 Rust 版内；默认仍为预编译版，用户可在 WebUI 切换对比 |

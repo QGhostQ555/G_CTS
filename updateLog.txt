@@ -1,3 +1,13 @@
+v6.2.0-Ghost
+- 新增 Rust 调度守护进程（daemon-rs/，Phase 1 + Phase 2，aarch64 静态 musl 产物 rust/MW_CpuSpeedController，约 408 KB）：
+  · 兼容 config.ini/config.txt 现有键：四档 cpufreq min/max/governor、uclamp（top-app/foreground/background + latency_sensitive）、ParamSched1..12、ufsClkGate、NetWorkOpt、EasScheduler、cpuset、LoadBalancing、AdjIOScheduler、CpuIdleScaling_Governor、AffintySetter、LaunchBoost。
+  · 相对预编译版改进（参考 CHIRI）：LaunchBoost 单线程定时器状态机（模式切换即取消旧 Boost，彻底避免旧上限写回）；sched_migration_cost_ns=500000 + debugfs 回退；I/O scheduler 写所有支持队列（不再仅 sda）；AffintySetter 绑定实际小核簇 related_cpus（SDM8G3 不再绑到含大核的 0-2）；CPUIdle governor 写入前校验 available_governors。
+  · 未覆盖：预编译二进制未文档化的厂商硬编码优化；CoreAllocation 的 sparePlan/cpusetCore 语义未文档化暂不生效。
+- 集成：service.sh/restart.sh 读取 $SD/daemon.impl（rust/prebuilt）选择二进制并自动回退；desc.sh 显示运行中（Rust）；WebUI 设置页「配置」卡片新增 Material 风格「Rust 守护进程（实验）」开关，切换后自动重启；demo 同步；默认仍为 prebuilt。
+- 测试：容器内假 sysroot 集成测试（balance/powersave 切换、ParamSched/uclamp/cpuset/I/O/EAS/CPUIdle、配置重载、LaunchBoost ×1.25 升频与 1s 恢复、模式切换取消 Boost）。
+- 文档：README 新增「Rust 守护进程」章节；DEEP_RESEARCH 新增第 19 节；customize.sh 安装摘要补充守护进程实现说明。
+- update.json / module.prop 更新至 v6.2.0-Ghost（versionCode 20261094）。
+
 v6.1.52-Ghost
 - 新增系统参数补全（vtools/sys_tune.sh）：I/O 队列 read_ahead_kb=128/nr_requests=128/rq_affinity=2/nomerges=2/iostats=0；VM 按 RAM 分档 swappiness/dirty_ratio/dirty_background_ratio/extra_free_kbytes/watermark_scale_factor；WALT（/proc/sys/walt 存在时）sched_ravg_window/sched_init_task_load/sched_upmigrate/sched_downmigrate；网络 bbr（可用时）/tcp_fastopen=3/tcp_rmem/tcp_wmem；CPUIdle 在 performance/fast 禁用最深 idle state。配置 $SD/sys_tune.conf，默认开启；service.sh 在快照后调用、powercfg.sh 切档时按需调用、restart.sh 回退路径调用；WebUI 设置页可开关与查看状态；snapshot.sh 扩展覆盖全部新节点。
 - WebUI 新增：调度页「采样曲线」（温度/电量/平均频率 SVG 折线，读 telemetry/status.csv）；设置页「配置校验与差异」（对比默认模板、未知键、不可用调速器/I/O/CPUIdle、非本机 OPP、uclamp 越界）、查看/手动还原接管前快照、导出诊断包（$SD/diag-*.tar.gz）、Scene 接口状态（powercfg.json/powercfg.sh/state 当前值）。

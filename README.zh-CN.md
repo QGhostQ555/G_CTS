@@ -18,12 +18,13 @@ G_CTS 是面向 Android root 环境的 CPU 调度模块，基于 [MoWei 公开�
 | 关键线程绑核 `AffintySetter` | 绑定系统/传感器关键进程线程，并把 `kswapd/logd/kcompactd/magiskd/zygiskd/init` 绑到 0-2 核；与其它绑核模块冲突时可在 WebUI 关闭 |
 | 屏幕状态感知 | `vtools/screen_aware.sh`：息屏自动切 `powersave` 并记录原档位，亮屏恢复；尊重息屏期间手动切档；通话中保持当前档位、忽略亮灭屏；屏幕状态防抖 2 秒；息屏延迟 3 秒（防误触）；充电中/音频播放/导航时跳过；开关 `$SD/screen_aware.conf`（默认开启） |
 | 接管前快照与还原 | `vtools/snapshot.sh`：每次开机守护进程启动前保存原始 sysfs 值到 `$SD/snapshot/sysfs.snap`；守护进程异常退出、服务退出/停止、卸载时还原；支持 `take/restore/status` 手动命令 |
-| WebUI | 调度（当前模式只读显示、实时频率/上限、电量温度、采样曲线图表）、调校（四档参数编辑/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、配置校验与差异、快照查看/还原、诊断包导出、守护进程重启、附加功能）；模式切换由 Scene 接管 |
+| WebUI | 调度（当前模式只读显示、实时频率/上限、电量温度、采样曲线图表）、调校（四档参数编辑/全局功能）、日志（调度日志/服务日志切换、级别过滤、搜索、复制、清空）、设置（外观、备份恢复、出厂配置、配置校验与差异、快照查看/还原、诊断包导出、Rust/预编译守护进程切换、守护进程重启、附加功能）；模式切换由 Scene 接管 |
 | Scene 接口 | 安装/开机部署 `/data/powercfg.sh` 与 `/data/powercfg.json`；Scene 通过 `state` 指向的 `config.txt` 读取当前档位，切档统一写入该文件；兼容 `pedestal`→`performance`、`auto`→`balance`、`igoned`（保持当前档位）别名；按应用接管档位由 Scene 完成（本模块不内置应用规则） |
 | 开机看护 | `service.sh` 等待解锁后部署接口、采集快照、启动 2 个监听（屏幕感知/数据采样）、看护守护进程；异常退出先还原快照再切 `balance`，2–60 秒退避重试；日志 >256KB/1MB 自动轮转 |
 | 旧版 GPU 兼容恢复 | 若发现旧版 `gpu_idle_timer.orig` / `gpu_freq.orig`，优先用旧 `/data/powercfg.sh`，否则用内置 `vtools/legacy_gpu_restore.sh` 恢复 KGSL 原值；仍失败则改名 `.orphaned` 保留并继续安装 |
 | 数据采样 | `vtools/telemetry.sh`：默认开启，每 60 秒记录档位、各 policy 频率/上限/调速器、电量、温度与前台 uclamp 到 `$SD/telemetry/status.csv`（超 512KB 轮转）；支持 `sample / status / report` 手动命令；WebUI 可开关 |
 | 系统参数补全 | `vtools/sys_tune.sh`：补齐守护进程无法写入的节点——I/O 队列（`read_ahead_kb=128`、`nr_requests=128`、`rq_affinity=2`、`nomerges=2`、`iostats=0`）、VM/内存（按 RAM 分档 `swappiness`/`dirty_ratio`/`dirty_background_ratio`/`extra_free_kbytes`/`watermark_scale_factor`）、WALT（`/proc/sys/walt` 存在时）、网络（可用 bbr 时切换、`tcp_fastopen=3`、`tcp_rmem`/`tcp_wmem`）、CPUIdle（performance/fast 禁用最深 idle state）；默认开启，配置 `$SD/sys_tune.conf`，已纳入 `snapshot.sh` |
+| Rust 守护进程（可选） | `rust/MW_CpuSpeedController`（aarch64 静态 musl，源码 `daemon-rs/`）：兼容 config.ini/config.txt 全部现有键（四档 cpufreq/uclamp/ParamSched/cpuset/ufsClkGate/NetWorkOpt、EasScheduler、LoadBalancing、AdjIOScheduler、CpuIdle、AffintySetter、LaunchBoost）；相对预编译版改进：LaunchBoost 单线程定时器状态机（切换模式即取消旧 Boost，不再覆盖新档位上限）、sched_migration_cost_ns=500000、I/O scheduler 写所有支持队列、AffintySetter 绑实际小核簇（8G3 不再误绑大核）；WebUI 设置页可切换实现并自动重启，默认仍为预编译版 |
 | KSU/Magisk 更新 | `module.prop` 的 `updateJson` 指向 Release 最新 `update.json` 资产（`releases/latest/download/update.json`）；KernelSU / Magisk 管理器读取 `versionCode`，发现新版本时在模块卡片「卸载」左侧显示「更新」按钮，点击直接下载并安装新包 |
 | 只读 A/B 采样器 | `vtools/ab_sample.sh` 只读采集电量、温度、CPU policy 频率/上限/governor、thermal zone 与降频计数 |
 | 不管理范围 | GPU 频率、GPU Boost、GPU 空闲计时器、GPU/CPU 场景协同、厂商温控；模式切换不触碰 GPU 参数 |
@@ -212,6 +213,20 @@ CPU 的动态功耗受电压、频率、活动因子、芯片漏电和任务耗�
 - 日志：写入 `service.log`，行首带 `[screen]` 前缀。手动查看：`sh /data/adb/modules/MW_CpuTurboScheduler/vtools/screen_aware.sh status`。
 - WebUI：设置页「附加功能」卡片提供屏幕状态感知开关（直接写 `screen_aware.conf`，立即生效）和监听状态；日志页可切换到「服务日志」查看 `[screen]` 记录；息屏自动省电期间首页会提示亮屏后将恢复的档位。
 - 开机服务退出/被停止时会一并结束该守护循环；`restart.sh` 的独立启动回退路径也会补启它。
+
+### Rust 守护进程（`rust/MW_CpuSpeedController`，可选实验）
+
+- 源码位于仓库 `daemon-rs/`（Rust 2021，仅依赖 `libc`，静态 musl 交叉编译，产物约 400 KB，进程名同为 `MW_CpuSpeedController`）。
+- 兼容当前 `config.ini` / `config.txt` 全部配置键：四档 `scaling_governor` / `Scaling Min/Max`、uclamp（top-app/foreground/background + latency_sensitive）、`ParamSched1..12`（按调速器子目录写入，回退 policy 根目录）、`ufsClkGate`、`NetWorkOpt`；全局 `EasScheduler`、`cpuset`、`LoadBalancing`、`AdjIOScheduler`、`CpuIdleScaling_Governor`、`AffintySetter`、`LaunchBoost`（含 `cpuctlUclampBoostMin/Max`）。
+- 相对预编译版的改进（参考 CHIRI）：
+  1. **LaunchBoost 状态机**：升频/恢复在同一事件循环内由定时器驱动，模式切换时取消旧 Boost，不再出现「旧档位上限写回」；
+  2. `sched_migration_cost_ns=500000`（内核默认 0.5ms，避免原二进制疑似 5ms 的迁移迟缓），新内核回退 `/sys/kernel/debug/sched/*`；
+  3. I/O scheduler 写入所有支持目标调度器的块设备队列（不再硬编码 `sda`）；
+  4. AffintySetter 绑定到实际小核簇（首个 policy 的 `related_cpus`），SDM8G3 不再把系统线程绑到含大核的 0-2；
+  5. CPUIdle governor 仅在 `available_governors` 支持时写入。
+- 切换方式：WebUI → 设置 → 配置 → 「Rust 守护进程（实验）」开关，写入 `$SD/daemon.impl`（`rust` / `prebuilt`）并自动重启守护进程；`service.sh`/`restart.sh` 按该文件选择二进制，Rust 二进制缺失时自动回退预编译版。默认仍为 `prebuilt`，便于先对比验证。
+- 手动切换：`echo rust > /sdcard/Android/MW_CpuSpeedController/daemon.impl` 后执行 `sh /data/adb/modules/MW_CpuTurboScheduler/vtools/restart.sh`；切回 `prebuilt` 同理。
+- 未覆盖：预编译二进制里未文档化的厂商硬编码优化（kgsl/game_opt/migt 等节点）不在 Rust 版内；`CoreAllocation` 的 `sparePlan`/`cpusetCore` 语义未文档化，暂不生效。
 
 ### 系统参数补全（`vtools/sys_tune.sh`）
 

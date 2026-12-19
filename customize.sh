@@ -415,6 +415,7 @@ case "$cur" in powersave|balance|performance|fast) ;; *) echo balance > "$SD/con
 sh "$MODPATH/vtools/init_vtools.sh" "$MODPATH/module.prop"
 say "  当前模式   $(mode_cn "$cur")（由 Scene 接管切换，WebUI 仅显示与调校）"
 say "  接口部署   已写入 /data/powercfg.sh 与 /data/powercfg.json"
+say "  守护进程   预编译版（默认）/ Rust 版可选（WebUI 设置切换）"
 say "  温控策略   厂商温控保持启用；不锁 CPU 最低频率、不改 GPU"
 
 sec "附加功能默认状态"

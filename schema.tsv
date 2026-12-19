@@ -122,6 +122,7 @@ fast	sched_util_clamp_min	num	0	1024
 fast	ufsClkGate	bool	0	1	
 function	AdjIOScheduler	bool	0	1	
 function	AffintySetter	bool	0	1	
+function	DisableQcomGpu	bool	0	1	
 function	CpuIdleScaling_Governor	bool	0	1	
 function	EasScheduler	bool	0	1	
 function	LaunchBoost	bool	0	1	
@@ -197,3 +198,4 @@ powersave	sched_migration_cost_ns	num	0	100000000
 powersave	sched_util_clamp_max	num	0	1024	
 powersave	sched_util_clamp_min	num	0	1024	
 powersave	ufsClkGate	bool	0	1	
+Other	AdjQcomBus_dcvs	bool	0	1	

@@ -70,12 +70,29 @@ impl Level {
     }
     fn as_str(self) -> &'static str { match self { Level::Debug => "DEBUG", Level::Info => "INFO", Level::Warn => "WARNING", Level::Error => "ERROR" } }
 }
-struct Logger { path: String, level: Level }
-fn local_time_string() -> String {
+struct Logger { path: String, level: Level, tz_offset: i64 }
+
+/// 读取本机时区偏移（秒）：执行 date +%z（Android bionic date 读取 persist.sys.timezone），失败回退 0
+fn detect_tz_offset() -> i64 {
+    for prog in ["date", "/system/bin/date"] {
+        if let Ok(out) = std::process::Command::new(prog).arg("+%z").output() {
+            let s = String::from_utf8_lossy(&out.stdout);
+            let s = s.trim();
+            if s.len() == 5 && (s.starts_with('+') || s.starts_with('-')) {
+                let sign = if s.starts_with('-') { -1 } else { 1 };
+                if let (Ok(hh), Ok(mm)) = (s[1..3].parse::<i64>(), s[3..5].parse::<i64>()) {
+                    return sign * (hh * 3600 + mm * 60);
+                }
+            }
+        }
+    }
+    0
+}
+fn local_time_string(offset: i64) -> String {
     unsafe {
-        let now = libc::time(std::ptr::null_mut());
+        let mut t = libc::time(std::ptr::null_mut()) + offset;
         let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() { return format!("{}", now); }
+        if libc::gmtime_r(&t, &mut tm).is_null() { return format!("{}", t); }
         format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
     }
 }
@@ -84,7 +101,7 @@ impl Logger {
     fn log(&self, lvl: Level, msg: &str) {
         if lvl < self.level { return; }
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&self.path) {
-            let _ = writeln!(f, "[{}] {}: {}", local_time_string(), lvl.as_str(), msg);
+            let _ = writeln!(f, "[{}] {}: {}", local_time_string(self.tz_offset), lvl.as_str(), msg);
         }
     }
     fn debug(&self, m: &str) { self.log(Level::Debug, m); }
@@ -664,7 +681,7 @@ fn print_check(sd: &str, sysroot: &str) {
     println!("config.ini={} bytes", ini.raw.len());
     let mut d = Daemon {
         sd: sd.to_string(), sysroot: sysroot.to_string(), ini, mode: mode.clone(),
-        logger: Logger { path: "/dev/null".to_string(), level: Level::Error }, schema, warnings: Vec::new(),
+        logger: Logger { path: "/dev/null".to_string(), level: Level::Error, tz_offset: 0 }, schema, warnings: Vec::new(),
         last_apply: 0, last_error: String::new(), boost: None, top_app_last: String::new(), last_boost: None,
         input_fds: Vec::new(), backlight: None, backlight_last: 0, proc_fd: None, affinity_names: Vec::new(),
     };
@@ -696,10 +713,11 @@ fn main() {
     let _ = fs::create_dir_all(&sd);
     let ini = match read_ini(&sd) {
         Some(i) => i,
-        None => { Logger { path: format!("{}/log.txt", sd), level: Level::Info }.warn("未读取到 config.ini，使用空配置启动"); Ini::default() }
+        None => { Logger { path: format!("{}/log.txt", sd), level: Level::Info, tz_offset: 0 }.warn("未读取到 config.ini，使用空配置启动"); Ini::default() }
     };
     let log_level = Level::parse(&ini.get_or("meta", "loglevel", "INFO"));
-    let logger = Logger { path: format!("{}/log.txt", sd), level: log_level };
+    let tz_offset = detect_tz_offset();
+    let logger = Logger { path: format!("{}/log.txt", sd), level: log_level, tz_offset };
     let mode = read_mode(&sd);
     logger.info(&format!("G_CTS Rust 守护进程启动（version {}, pid {}, sd={}, sysroot={}）", VERSION, std::process::id(), sd, if sysroot.is_empty() { "/" } else { sysroot.as_str() }));
     let schema = load_schema();

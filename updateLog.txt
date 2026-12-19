@@ -1,3 +1,9 @@
+v6.4.1-Ghost
+- 修复 Rust 守护进程日志时间戳为 UTC 的问题：启动时执行 date +%z 获取本机时区偏移（读取 persist.sys.timezone），日志按本地时间输出，与 service.log/WebUI 一致（诊断包中 daemon.log 比 service.log 快 5 小时）。
+- schema.tsv 补充旧版迁移键：function/DisableQcomGpu、Other/AdjQcomBus_dcvs，消除每次启动的「未知键」WARN 与 WebUI 配置校验误报。
+- 说明（来自诊断包分析）：cpuset foreground/cpus 写入 EBUSY 为部分 OEM cpuset 控制器限制（日志 WARN 已记录，不影响频率）；POCO F3 上 sys_tune 的 swappiness/dirty_ratio 未生效为内核/SELinux 限制，非脚本错误。
+- update.json / module.prop 更新至 v6.4.1-Ghost（versionCode 20261098）。
+
 v6.4.0-Ghost
 - 完全切换 Rust 守护进程：移除预编译 MW_CpuSpeedController 二进制（包体精简约 450 KB）与 WebUI「Rust 守护进程（实验）」开关；service.sh/restart.sh/desc.sh 固定使用 rust/MW_CpuSpeedController；desc.sh 显示「运行中（Rust）」；安装器 chmod 与摘要同步。
 - WebUI 日志页重排：搜索框独占一行；操作按钮改为带文字的 Material tonal 按钮（刷新/自动刷新/导出/复制/清空）横向滚动；日志源改为分段控件（调度日志/服务日志）；模块与级别过滤 chips 分行；新增统计行（显示/总数/自动刷新/最新在下）；每条日志新增级别标签（INFO/WARN/ERR/DBG）与等宽换行优化。
